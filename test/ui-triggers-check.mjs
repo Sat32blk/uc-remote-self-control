@@ -89,8 +89,16 @@ await pg.click("#trig-list button:has-text('Test now')");
 await pg.waitForFunction(() => /Trigger|condition|tested/.test(document.querySelector("#trig-status")?.textContent || ""), null, { timeout: 8000 });
 console.log("test:", await pg.$eval("#trig-status", (x) => x.textContent));
 ok(true, "Test now runs it and shows the result");
+// minimise: one line saying what it does; expand again
+await pg.click("#trig-collapse");
+const sum = await pg.$eval("#trig-list .card .trigsum .hint", (x) => x.textContent);
+console.log("summary:", sum);
+ok(/When Living Room TV OFF · only if 1 condition → stop Watch Roku, run Lights/.test(sum.replace(/\s+/g, " ")) && !(await pg.$("#tg0-d")), "Minimise all: one line saying what it does, no editor");
+await pg.screenshot({ path: SH + "/trig-min.png", fullPage: true });
+await pg.click("#trig-list .trigtoggle");
+ok(!!(await pg.$("#tg0-d")), "▸ expands it again");
 // switch it off and save: shown dimmed
-await pg.uncheck("#tg0-on"); await pg.click("#trig-save");
+await pg.uncheck("#tg0-on2"); await pg.click("#trig-save");
 await pg.waitForFunction(() => /Saved/.test(document.querySelector("#trig-status")?.textContent || ""), null, { timeout: 8000 });
 ok(await pg.$eval("#trig-list .card", (c) => c.classList.contains("off")) && JSON.parse(fs.readFileSync(path.join(dataDir, "triggers.json"), "utf8")).triggers[0].on === false, "switched off: saved as off and shown dimmed");
 await pg.screenshot({ path: SH + "/trig2.png", fullPage: true });

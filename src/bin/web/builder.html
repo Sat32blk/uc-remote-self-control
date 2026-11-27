@@ -395,6 +395,11 @@ details textarea { width: 100%; min-height: 120px; margin-block: 8px; }
 .pane-side .stable td.now { overflow-wrap: normal; }
 .pane-side .stable td:nth-child(3) { grid-column: 1 / -1; padding-top: 0; }
 .card.off { opacity: .6; }
+.card.trig .trighead { display: flex; align-items: center; gap: 10px; }
+.card.trig .trigsum { flex: 1; min-width: 0; cursor: pointer; display: flex; flex-direction: column; }
+.card.trig .trigsum .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.trig:not(.open) > p.hint { margin: 4px 0 0 44px; }
+.trigtoggle { width: 34px; flex: none; font-size: 16px; }
 label.f.inline { flex-direction: row; align-items: center; gap: 6px; }
 .states-panel summary { font-weight: 600; cursor: pointer; }
 .states-body { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
@@ -677,7 +682,7 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
     <p class="hint">A trigger does something by itself when a device changes: e.g. <i>when the TV turns off while Movie night is running → turn Movie night off</i>, or <i>when the TV switches to HDMI 2 → set the receiver to Game mode</i>.</p>
     <p class="status err" id="trig-events" hidden></p>
     <div id="trig-list" class="lines"></div>
-    <div class="row"><button class="small" id="trig-add" type="button">+ Add a trigger</button><button class="primary" id="trig-save" type="button" hidden>Save triggers</button></div>
+    <div class="row"><button class="small" id="trig-add" type="button">+ Add a trigger</button><button class="small ghost" id="trig-expand" type="button">Expand all</button><button class="small ghost" id="trig-collapse" type="button">Minimise all</button><button class="primary" id="trig-save" type="button" hidden>Save triggers</button></div>
     <p class="status" id="trig-status" role="status"></p>
     <details class="panel">
       <summary>How triggers work</summary>
@@ -1612,7 +1617,9 @@ async function loadTriggers(force) {
 }
 function takeTriggers(d) {
   TRIG_VIEW = d.view || [];
+  const open = new Set((TRIG || []).filter((t) => t._open && t.id).map((t) => t.id)); // which ones were expanded stay expanded
   TRIG = triggersIn(d.triggers || []);
+  for (const t of TRIG) t._open = open.has(t.id);
   trigSaved = trigComparable();
   const ev = $("#trig-events"); ev.hidden = d.events !== false; ev.textContent = "The integration isn't hearing your devices' changes right now (not connected to the remote, or the remote is asleep). Triggers start working again as soon as it is.";
   renderTriggers();
@@ -1622,6 +1629,15 @@ function trigDirty() {
   $("#trig-save").hidden = !dirty;
   if (dirty && !$("#trig-status").classList.contains("err")) { $("#trig-status").className = "status"; $("#trig-status").textContent = "Not saved yet."; }
   return dirty;
+}
+/** One line for a minimised trigger: what it watches, the wait, the conditions and the steps. */
+function trigSummary(t) {
+  const dn = (id) => DEV[id]?.name || CAT.activities.find((a) => a.id === id)?.name || id || "?";
+  const when = t.ent ? `${dn(t.ent)} ${t.attr === "state" ? "" : t.attr.replace(/_/g, " ") + " "}${t.from ? `${t.from} → ` : ""}${t.to || "changes"}${Number(t.wait) ? ` for ${t.wait} s` : ""}` : "no device picked";
+  const step = (x) => x.t === "activity" ? `${x.on ? "start" : "stop"} ${dn(x.act)}` : x.t === "run" ? `run ${(buttons || []).find((b) => b.id === x.id)?.name || x.id}`
+    : x.t === "cmd" ? `${dn(x.ent)} ${cmdLabel(x.ent, x.cmd)}` : x.t === "delay" ? `wait ${x.ms} ms` : x.t;
+  const steps = t.steps.length ? t.steps.slice(0, 2).map(step).join(", ") + (t.steps.length > 2 ? ` +${t.steps.length - 2} more` : "") : "no steps";
+  return `When ${when}${t.conds.length ? ` · only if ${t.conds.length} condition${t.conds.length > 1 ? "s" : ""}` : ""} → ${steps}`;
 }
 function trigResult(t) {
   const v = TRIG_VIEW.find((x) => x.id === t.id);
@@ -1637,10 +1653,19 @@ function renderTriggers() {
   if (!box || !TRIG) return;
   box.replaceChildren(...TRIG.map((t, ti) => {
     const id = "tg" + ti;
-    const card = el("article", { class: "card" + (t.on ? "" : " off"), "aria-label": "Trigger " + (t.name || ti + 1) });
+    const card = el("article", { class: "card trig" + (t.on ? "" : " off") + (t._open ? " open" : ""), "aria-label": "Trigger " + (t.name || ti + 1) });
+    // the bar: expand / minimise, name, what it does in one line, on / off
+    card.append(el("div", { class: "trighead" },
+      el("button", { class: "ghost small trigtoggle", type: "button", "aria-expanded": String(!!t._open), title: t._open ? "Minimise" : "Expand", on: { click: () => { t._open = !t._open; renderTriggers(); } } }, t._open ? "▾" : "▸"),
+      el("div", { class: "trigsum", on: { click: () => { t._open = !t._open; renderTriggers(); } } }, el("b", {}, t.name || "New trigger"), el("span", { class: "hint" }, trigSummary(t))),
+      el("label", { class: "f inline" }, el("input", { type: "checkbox", id: id + "-on2", checked: t.on, on: { change: (e) => { t.on = e.target.checked; notify(true); } } }), " On")));
+    if (!t._open) {
+      card.append(trigResult(t));
+      return card;
+    }
     card.append(el("div", { class: "fields" },
       field(id + "-n", "Name", input(id + "-n", t.name, (v) => { t.name = v; notify(false); }, { label: "Name", placeholder: "TV off ends Movie night" })),
-      el("label", { class: "f inline" }, el("input", { type: "checkbox", id: id + "-on", checked: t.on, on: { change: (e) => { t.on = e.target.checked; notify(true); } } }), " On")));
+    ));
     // when
     const dev = DEV[t.ent];
     const attrs = dev ? Object.keys(dev.values) : [t.attr];
@@ -1686,9 +1711,11 @@ async function testTrigger(id) {
   st.className = "status ok"; st.textContent = r.data.result;
   renderTriggers();
 }
+$("#trig-expand").addEventListener("click", () => { for (const t of TRIG || []) t._open = true; renderTriggers(); });
+$("#trig-collapse").addEventListener("click", () => { for (const t of TRIG || []) t._open = false; renderTriggers(); });
 $("#trig-add").addEventListener("click", () => {
   if (!TRIG) return;
-  TRIG.push({ id: "", name: "", on: true, ent: "", attr: "state", from: "", to: "OFF", wait: "5", join: "all", conds: [], steps: [newStep("activity")] });
+  TRIG.push({ _open: true, id: "", name: "", on: true, ent: "", attr: "state", from: "", to: "OFF", wait: "5", join: "all", conds: [], steps: [newStep("activity")] });
   notify(true);
 });
 $("#trig-save").addEventListener("click", async () => {
