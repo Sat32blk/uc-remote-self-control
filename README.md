@@ -17,7 +17,7 @@ Everything runs on the remote and is set up in a browser page the integration se
 
 - [Features](#features)
   - [Page Editor](#page-editor): [activities and pages](#activities-and-pages) · [start and stop, with a guided setup](#start-and-stop-with-a-guided-setup) · [activity groups](#activity-groups) · [home screen](#home-screen) · [macros](#macros) · [devices, integrations and app links](#devices-integrations-and-app-links) · [themes](#themes) · [safe saving](#safe-saving)
-  - [Smart Controls](#smart-controls) · [State icons](#state-icons) · [Sliders, quick menus and level pictures](#sliders-quick-menus-and-level-pictures) · [Controls](#controls) · [Return ↩ and page jumps](#return--and-page-jumps) · [Smart Launchers](#smart-launchers) · [Displays](#displays) · [Auto Widgets](#auto-widgets) · [Android apps](#android-apps) · [Guided tours](#guided-tours) · [Statistics](#statistics) · [Image Fusionner tiles](#image-fusionner-tiles) · [The remote's own settings](#the-remotes-own-settings) · [Device states](#device-states) · [Backup, restore and Integration Manager](#backup-restore-and-integration-manager)
+  - [Smart Controls](#smart-controls) · [State icons](#state-icons) · [Sliders, quick menus and level pictures](#sliders-quick-menus-and-level-pictures) · [Controls](#controls) · [Return ↩ and page jumps](#return--and-page-jumps) · [Smart Launchers](#smart-launchers) · [Triggers](#triggers) · [Displays](#displays) · [Auto Widgets](#auto-widgets) · [Android apps](#android-apps) · [Guided tours](#guided-tours) · [Statistics](#statistics) · [Image Fusionner tiles](#image-fusionner-tiles) · [The remote's own settings](#the-remotes-own-settings) · [Device states](#device-states) · [Backup, restore and Integration Manager](#backup-restore-and-integration-manager)
 - [Install](#install)
 - [The builder](#the-builder) · [Entities](#entities) · [Rules reference](#rules-reference)
 - [Security](#security) · [Configuration](#configuration) · [Logs and removal](#logs-and-removal) · [Development](#development) · [Changes](#changes) · [Support](#support)
@@ -133,6 +133,17 @@ Press a switch and the volume rocker and touch slider change something else for 
 ### Smart Launchers
 
 One button (on a page, a physical button or the home screen) that opens the activity your conditions pick: *if the Shield is on → Watch ShieldTV, otherwise → Watch RokuTV*, optionally with extra steps once it has started.
+
+### Triggers
+
+Things that happen by themselves when a device changes, no button needed: *when the TV turns off while Movie night is running → turn Movie night off*, *when the TV switches to HDMI 2 → set the receiver to Game mode*, *when Watch TV stops → turn the lamp on*.
+
+- **When:** any value a device (or an activity) reports: on / off, input, source, sound mode, volume… changing from a value, to a value, or both (leave either empty for "anything").
+- **And stays that way for:** a number of seconds the new value must last, so a quick blink doesn't count (a TV that reports off for a moment while it switches inputs).
+- **Only if:** optional extra conditions, the same as Smart Controls' (an activity running, the time of day, another device's value…).
+- **Then:** the same steps as Smart Controls, plus **Start / stop an activity** and **Run a Smart Control**.
+- **Safe by design:** a repeat of the same value, the first value after the integration starts, and a device dropping off the network (UNAVAILABLE / UNKNOWN) don't count; while a trigger's steps run (and 2 s after), its own changes don't start it again.
+- Each trigger can be switched off, has **Test now**, and shows its last result (also on the Smart Controls: Last Result sensor). Only devices that report their state can start a trigger (network and Home Assistant devices, activities); infrared-only devices can't.
 
 ### Displays
 
@@ -315,6 +326,8 @@ Tips:
 | Wait until | `{ "wait_until": { "entity": "receiver", "is": "ON" }, "timeout": 10000 }` |
 | Memory | `{ "set_var": "night_mode", "to": "on" }` |
 | Remember / restore settings | `{ "save_settings": "before" }`, `{ "restore_settings": "before" }` |
+| Start / stop an activity | `{ "cmd": "activity.on", "entity": "<activity id>" }`, `{ "cmd": "activity.off", "entity": "<activity id>" }` |
+| Run a Smart Control | `{ "run": "smart_night_mode" }` |
 | Go to page | `{ "page": "Apps" }` (activity on screen; a name, page id or `"#2"`), `{ "page": "Apps", "activity": "<activity id>" }` |
 | Stop | `{ "stop": true }` |
 
@@ -393,8 +406,21 @@ Build the install archive:
 
 Built on the [Integration API](https://github.com/unfoldedcircle/integration-node-library) and the [Core REST API](https://github.com/unfoldedcircle/core-api) by Unfolded Circle.
 
+A **trigger** (Triggers tab, saved in `triggers.json`) uses the same conditions and steps:
+
+```json
+{ "id": "trg_tv_off", "name": "TV off ends Movie night", "on": true,
+  "when": { "entity": "<TV entity id>", "attr": "state", "from": "ON", "to": "OFF" },
+  "wait": 5,
+  "if": { "activity_on": "<Movie night activity id>" },
+  "do": [ { "cmd": "activity.off", "entity": "<Movie night activity id>" } ] }
+```
+
+`from` / `to` are optional (a value or a list of values); `wait` is 0–3600 seconds. Up to 40 triggers.
+
 ## Changes
 
+- **1.6.0:** **[Triggers](#triggers)** (new tab): when a device changes (turns on or off, switches input, any value it reports), run steps by itself, with an optional wait and extra conditions: e.g. the TV turning off ends Movie night. Steps can now also **start / stop an activity** and **run a Smart Control** (in Smart Controls and quick menus too). Triggers are included in backups.
 - **1.5.2:** Android apps: no apps page maker and no picture picker (Browse still shows a matching picture where one exists). The apps entity is added to activities by hand, and **Change apps** adds or removes apps on it later. (1.5.1 was a test build with an Add-to-activity button, now gone.)
 - **1.5.0:** **[Android apps](#android-apps)** (Page Editor › Devices & integrations): a built-in adb client that connects to an Android TV over network debugging, scans its apps, and adds one **apps media player** per TV with your picked apps as inputs, their pictures, the app in front on its widget, and a **Browse** screen with Favorites, Recently used, All apps, your folders and search. **Make an apps page** puts the widget and a button per app on an activity page. The old App links card is gone (Android stopped opening apps by link); Android TV integrations point to Android apps instead.
 - **1.4.10:** Page Editor › Entities: entities that aren't on the remote any more are shown in red with **Clean up**, which removes them from the activity together with the page items, keys, touch slider and Start/Stop steps that still use them.

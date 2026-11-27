@@ -394,6 +394,8 @@ details textarea { width: 100%; min-height: 120px; margin-block: 8px; }
 .pane-side .stable td.k { white-space: normal; overflow-wrap: anywhere; }
 .pane-side .stable td.now { overflow-wrap: normal; }
 .pane-side .stable td:nth-child(3) { grid-column: 1 / -1; padding-top: 0; }
+.card.off { opacity: .6; }
+label.f.inline { flex-direction: row; align-items: center; gap: 6px; }
 .states-panel summary { font-weight: 600; cursor: pointer; }
 .states-body { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .stable { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -501,6 +503,7 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
     <button type="button" role="tab" id="tab-ret" aria-selected="false" aria-controls="ret-app">Return &amp; Pages ↩</button>
     <button type="button" role="tab" id="tab-ctl" aria-selected="false" aria-controls="ctl-app">Controls ⇅</button>
     <button type="button" role="tab" id="tab-launch" aria-selected="false" aria-controls="launch-app">Smart Launchers</button>
+    <button type="button" role="tab" id="tab-trig" aria-selected="false" aria-controls="trig-app">Triggers ⚡</button>
     <button type="button" role="tab" id="tab-stats" aria-selected="false" aria-controls="stats-app">Statistics</button>
   </nav>
 
@@ -669,6 +672,30 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
     </aside>
   </section>
 
+  <section class="pane split" id="trig-app" hidden aria-label="Triggers">
+    <div class="pane-main">
+    <p class="hint">A trigger does something by itself when a device changes: e.g. <i>when the TV turns off while Movie night is running → turn Movie night off</i>, or <i>when the TV switches to HDMI 2 → set the receiver to Game mode</i>.</p>
+    <p class="status err" id="trig-events" hidden></p>
+    <div id="trig-list" class="lines"></div>
+    <div class="row"><button class="small" id="trig-add" type="button">+ Add a trigger</button><button class="primary" id="trig-save" type="button" hidden>Save triggers</button></div>
+    <p class="status" id="trig-status" role="status"></p>
+    <details class="panel">
+      <summary>How triggers work</summary>
+      <p class="note"><b>When:</b> the integration hears every change your devices report to the remote (the same feed the remote's own screens use), so only devices that report their state can start a trigger: network and Home Assistant devices, and activities. Devices controlled only by infrared don't report anything.</p>
+      <p class="note"><b>Changes from / to:</b> leave either empty for "anything". A change counts only when the value is really different: a repeat of the same value, the first value after the integration starts, and a device dropping off the network (UNAVAILABLE / UNKNOWN) don't count, unless you type those values yourself.</p>
+      <p class="note"><b>And stays that way for:</b> the new value must last that long before the steps run. A few seconds stops a quick blink, e.g. a TV that reports off for a moment while it switches inputs.</p>
+      <p class="note"><b>Only if:</b> extra conditions checked when it fires (an activity running, the time of day, another device's value…). <b>Then:</b> the same steps as Smart Controls, plus starting or stopping an activity and running a Smart Control. Each result shows here and on the Smart Controls: Last Result sensor.</p>
+      <p class="note"><b>No loops:</b> while a trigger's steps run (and 2 seconds after), its own changes don't start it again.</p>
+    </details>
+    </div>
+    <aside class="pane-side" aria-label="Device states">
+      <details open class="panel states-panel" id="states-trig" data-where="trig">
+        <summary>Device states (live): what your devices report</summary>
+        <div class="states-body"></div>
+      </details>
+    </aside>
+  </section>
+
   <section class="pane stats" id="stats-app" hidden aria-label="Statistics">
     <div id="stats-body"></div>
   </section>
@@ -684,9 +711,10 @@ let CAT = { devices: [], activities: [], controls: {}, settings: {} };
 let DEV = {};           // id -> device
 let buttons = [];       // editor model
 let saved = "";         // JSON of the last saved rules, for dirty tracking
-let notify = (r) => { if (AW && CUR_TAB === "icons" && secOf("icons") === "auto") { awChanged(r); return; } if (r) { render(); if (iconsLoaded) renderIcons(); if (STARTS) renderStarts(); if (LAUNCH) renderLaunchers(); } else if (LAUNCH) launchDirty(); }; // change hook used by the shared step/condition rows
+let notify = (r) => { if (AW && CUR_TAB === "icons" && secOf("icons") === "auto") { awChanged(r); return; } if (r) { render(); if (iconsLoaded) renderIcons(); if (STARTS) renderStarts(); if (LAUNCH) renderLaunchers(); if (TRIG) renderTriggers(); } else { if (LAUNCH) launchDirty(); if (TRIG) trigDirty(); } }; // change hook used by the shared step/condition rows
 let LAUNCH = null; // launchers being edited (Smart Launchers tab)
 let STARTS = null; // start-page rules being edited (Return & Pages tab)
+let TRIG = null; // triggers being edited (Triggers tab)
 
 // ---------------------------------------------------------------------------
 // API
@@ -728,6 +756,8 @@ function condOut(c) {
   }
 }
 function stepIn(a, A) {
+  if (a.cmd && a.entity && /^activity\.(on|off)$/.test(a.cmd) && CAT.activities.some((x) => x.id === (A[a.entity] || a.entity))) return { t: "activity", act: A[a.entity] || a.entity, on: a.cmd === "activity.on" };
+  if (a.run) return { t: "run", id: a.run };
   if (a.cmd && a.entity) return { t: "cmd", ent: A[a.entity] || a.entity, cmd: a.cmd, params: { ...(a.params || {}) } };
   if (a.self) {
     // a slider made here, when it's on the remote: shown as that device with Step up / Step down / Set to
@@ -761,6 +791,8 @@ function stepOut(s) {
         return { self: "slider:" + sid, option: k === "set" ? String(s.params?.value ?? "") : k === "up5" ? `up ${st * 5}` : k === "down5" ? `down ${st * 5}` : k };
       }
       const o = { cmd: s.cmd, entity: s.ent }; const p = Object.fromEntries(Object.entries(s.params || {}).filter(([, v]) => v !== "" && v !== undefined)); if (Object.keys(p).length) o.params = p; return o; }
+    case "activity": return { cmd: s.on ? "activity.on" : "activity.off", entity: s.act };
+    case "run": return { run: s.id };
     case "self": return CAT.controls[s.key]?.switch ? { self: s.key, state: s.val || "on" } : { self: s.key, option: s.val };
     case "delay": return { delay: Number(s.ms) || 0 };
     case "wait": { const o = { entity: s.ent }; if (s.attr !== "state") o.attr = s.attr; o[s.op] = s.val; return { wait_until: o, timeout: Number(s.timeout) || 8000 }; }
@@ -961,7 +993,7 @@ async function refreshCatalog() {
 }
 function redrawAll() {
   const each = [() => render(), () => renderRet(), () => renderStarts(), () => renderLaunchers(), () => renderCtl(), () => iconsLoaded && renderIcons(),
-    () => { if (extrasLoaded) { fillMenuSelect(); renderExtras(); } }, () => renderDisplays(), () => renderAW(), () => ["smart", "icons", "ret", "launch"].forEach((w) => statesPanel(w))];
+    () => { if (extrasLoaded) { fillMenuSelect(); renderExtras(); } }, () => renderDisplays(), () => renderAW(), () => ["smart", "icons", "ret", "launch", "trig"].forEach((w) => statesPanel(w))];
   for (const f of each) { try { f(); } catch (e) { console.warn("redraw:", e); } }
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -1073,11 +1105,17 @@ function cmdFields(id, step, filter) {
 
 function stepRow(step, list, idx) {
   const id = nid("s");
-  const kinds = [["cmd", "Device command"], ["self", "This remote's control"], ["display", "Show on a display"], ["delay", "Wait (time)"], ["wait", "Wait until"], ["setvar", "Set memory"], ["save", "Remember remote settings"], ["restore", "Restore remote settings"], ["page", "Go to page"], ["stop", "Stop"], ["raw", "Advanced (JSON)"]];
+  const kinds = [["cmd", "Device command"], ["activity", "Start / stop an activity"], ["run", "Run a Smart Control"], ["self", "This remote's control"], ["display", "Show on a display"], ["delay", "Wait (time)"], ["wait", "Wait until"], ["setvar", "Set memory"], ["save", "Remember remote settings"], ["restore", "Restore remote settings"], ["page", "Go to page"], ["stop", "Stop"], ["raw", "Advanced (JSON)"]];
   const row = el("div", { class: "line" });
   row.append(select(id + "-k", kinds, step.t, (t) => { list[idx] = newStep(t); notify(true); }, "Step type"));
   if (step.t === "cmd") {
     row.append(...cmdFields(id, step));
+  } else if (step.t === "activity") {
+    row.append(select(id + "-o", [["on", "Start"], ["off", "Stop"]], step.on ? "on" : "off", (v) => { step.on = v === "on"; notify(false); }, "Start or stop"),
+      select(id + "-a", [["", "Pick an activity…"], ...CAT.activities.map((a) => [a.id, a.name])], step.act, (v) => { step.act = v; notify(false); }, "Activity"));
+  } else if (step.t === "run") {
+    const opts = (buttons || []).filter((b) => b.id).map((b) => [b.id, b.name || b.id]);
+    row.append(select(id + "-r", opts.length ? opts : [["", "No Smart Controls yet"]], step.id, (v) => { step.id = v; notify(false); }, "Smart Control"));
   } else if (step.t === "self") {
     row.append(select(id + "-c", controlOptions(), step.key, (v) => { step.key = v; const c = CAT.controls[v]; step.val = c.switch ? "on" : c.slider ? "up" : c.options[0]; notify(true); }, "Control"));
     const c = CAT.controls[step.key];
@@ -1141,6 +1179,8 @@ function newStep(t) {
     save: { t, name: "saved" }, restore: { t, name: "saved" },
     stop: { t }, raw: { t, json: "{}" },
     page: { t, act: "", page: "#1" },
+    activity: { t, act: CAT.activities[0]?.id || "", on: false },
+    run: { t, id: (buttons || [])[0]?.id || "" },
     display: { t, display: DISP?.displays?.[0]?.id || "", messages: "Ding dong | at the door", secs: 1 }
   }[t];
 }
@@ -1540,6 +1580,134 @@ $("#starts-save").addEventListener("click", async () => {
   st.className = "status ok"; st.textContent = "Saved. Activities open on these pages from now on (checked every few seconds while they're not on screen).";
   renderStarts();
 });
+// ---- triggers (Triggers tab) ------------------------------------------------------------------------------
+let trigSaved = "";
+let TRIG_VIEW = []; // per trigger: last result, waiting, current value (from the integration)
+const trigIdFrom = (name, taken) => { let b = "trg_" + (String(name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "trigger"), id = b, n = 2; while (taken.has(id)) id = `${b}_${n++}`; return id; };
+const vlist = (v) => (Array.isArray(v) ? v.join(", ") : v ?? "");
+function triggersIn(list) {
+  return list.map((t) => { const c = t.if; const join = c && c.any ? "any" : "all";
+    return { id: t.id, name: t.name, on: t.on !== false, ent: t.when.entity, attr: t.when.attr || "state", from: vlist(t.when.from), to: vlist(t.when.to), wait: t.wait ? String(t.wait) : "",
+      join, conds: c === undefined || c === null ? [] : c.all || c.any ? (c.all || c.any).map((x) => condIn(x, {})) : [condIn(c, {})],
+      steps: (t.do || []).map((a) => stepIn(a, {})) }; });
+}
+function triggersOut(assign = false) {
+  const taken = new Set(TRIG.filter((t) => t.id).map((t) => t.id));
+  const vals = (s) => { const l = String(s || "").split(",").map((x) => x.trim()).filter(Boolean); return l.length > 1 ? l : l[0] || undefined; };
+  return TRIG.map((t) => {
+    let tid = t.id;
+    if (!tid) { tid = trigIdFrom(t.name, taken); taken.add(tid); if (assign) t.id = tid; } // new ones get their id (from the name) when saved
+    const o = { id: tid, name: t.name.trim(), on: t.on, when: { entity: t.ent, attr: t.attr || "state" }, wait: Number(t.wait) || 0, do: t.steps.map(stepOut) };
+    const f = vals(t.from), to = vals(t.to); if (f !== undefined) o.when.from = f; if (to !== undefined) o.when.to = to;
+    if (t.conds.length) o.if = t.conds.length === 1 ? condOut(t.conds[0]) : { [t.join]: t.conds.map(condOut) };
+    return o;
+  });
+}
+const trigComparable = () => JSON.stringify(triggersOut().map(({ id, ...x }) => x));
+async function loadTriggers(force) {
+  if (TRIG && !force) return renderTriggers();
+  const r = await api("GET", "/api/triggers");
+  if (!r.ok) { $("#trig-status").className = "status err"; $("#trig-status").textContent = r.data.error || "Couldn't read the triggers."; return; }
+  takeTriggers(r.data);
+}
+function takeTriggers(d) {
+  TRIG_VIEW = d.view || [];
+  TRIG = triggersIn(d.triggers || []);
+  trigSaved = trigComparable();
+  const ev = $("#trig-events"); ev.hidden = d.events !== false; ev.textContent = "The integration isn't hearing your devices' changes right now (not connected to the remote, or the remote is asleep). Triggers start working again as soon as it is.";
+  renderTriggers();
+}
+function trigDirty() {
+  const dirty = !!TRIG && trigComparable() !== trigSaved;
+  $("#trig-save").hidden = !dirty;
+  if (dirty && !$("#trig-status").classList.contains("err")) { $("#trig-status").className = "status"; $("#trig-status").textContent = "Not saved yet."; }
+  return dirty;
+}
+function trigResult(t) {
+  const v = TRIG_VIEW.find((x) => x.id === t.id);
+  if (!v) return el("p", { class: "hint" }, "Not saved yet.");
+  const box = el("p", { class: "hint" });
+  if (v.current !== null && v.current !== undefined) box.append("Now: ", el("b", {}, v.current || "–"), " · ");
+  if (v.waiting !== null && v.waiting !== undefined) box.append(el("b", {}, `waiting ${v.waiting} s…`), " · ");
+  box.append(v.last ? `Last: ${new Date(v.last.at).toLocaleString()} · ${v.last.text}` : "Hasn't run yet.");
+  return box;
+}
+function renderTriggers() {
+  const box = $("#trig-list");
+  if (!box || !TRIG) return;
+  box.replaceChildren(...TRIG.map((t, ti) => {
+    const id = "tg" + ti;
+    const card = el("article", { class: "card" + (t.on ? "" : " off"), "aria-label": "Trigger " + (t.name || ti + 1) });
+    card.append(el("div", { class: "fields" },
+      field(id + "-n", "Name", input(id + "-n", t.name, (v) => { t.name = v; notify(false); }, { label: "Name", placeholder: "TV off ends Movie night" })),
+      el("label", { class: "f inline" }, el("input", { type: "checkbox", id: id + "-on", checked: t.on, on: { change: (e) => { t.on = e.target.checked; notify(true); } } }), " On")));
+    // when
+    const dev = DEV[t.ent];
+    const attrs = dev ? Object.keys(dev.values) : [t.attr];
+    if (!attrs.includes(t.attr)) attrs.unshift(t.attr);
+    const w = el("div", { class: "branch", "data-part": "when" }, el("div", { class: "branch-head" }, el("span", { class: "tag" }, "WHEN")));
+    w.append(el("div", { class: "fields" },
+      select(id + "-d", [["", "Pick a device…"], ...deviceOptions((d) => d.type !== "macro", { own: true })], t.ent, (v) => { t.ent = v; if (!(t.attr in (DEV[v]?.values || {}))) { t.attr = "state"; t.from = ""; t.to = t.to && t.attr === "state" ? t.to : ""; } notify(true); }, "Device"),
+      select(id + "-a", attrs.map((a) => [a, a === "state" ? "state (on / off…)" : a.replace(/_/g, " ")]), t.attr, (v) => { t.attr = v; t.from = ""; t.to = ""; notify(true); }, "What changes"),
+      el("span", { class: "sep" }, "changes from"), ...valueInput(id + "-f", dev, t.attr, t.from, (v) => { t.from = v; notify(false); }),
+      el("span", { class: "sep" }, "to"), ...valueInput(id + "-t", dev, t.attr, t.to, (v) => { t.to = v; notify(false); })));
+    w.querySelector(`#${id}-f`).placeholder = "anything"; w.querySelector(`#${id}-t`).placeholder = "anything";
+    w.append(el("div", { class: "fields" }, el("span", { class: "sep" }, "and stays that way for"),
+      input(id + "-w", t.wait, (v) => { t.wait = v; notify(false); }, { label: "Seconds", type: "number", cls: "num", placeholder: "0" }), el("span", { class: "sep" }, "seconds")));
+    card.append(w);
+    // only if
+    const c = el("div", { class: "branch", "data-part": "if" }, el("div", { class: "branch-head" }, el("span", { class: "tag" }, "ONLY IF"),
+      t.conds.length > 1 ? select(id + "-j", [["all", "all of these"], ["any", "any of these"]], t.join, (v) => { t.join = v; notify(false); }, "Match") : el("span", { class: "hint" }, t.conds.length ? "" : "always (no extra condition)")));
+    c.append(el("div", { class: "lines" }, ...t.conds.map((x, ci) => condRow(x, t.conds, ci))),
+      el("div", { class: "row" }, el("button", { class: "small", type: "button", on: { click: () => { t.conds.push(newCond("activity")); notify(true); } } }, "Add condition")));
+    card.append(c);
+    // then
+    const d = el("div", { class: "branch", "data-part": "then" }, el("div", { class: "branch-head" }, el("span", { class: "tag" }, "THEN")));
+    d.append(el("div", { class: "lines" }, ...t.steps.map((x, si) => stepRow(x, t.steps, si))),
+      el("div", { class: "row" }, el("button", { class: "small", type: "button", on: { click: () => { t.steps.push(newStep("cmd")); notify(true); } } }, "Add step"),
+        el("button", { class: "small", type: "button", on: { click: () => { t.steps.push(newStep("activity")); notify(true); } } }, "Add start / stop activity")));
+    card.append(d);
+    card.append(trigResult(t));
+    card.append(el("div", { class: "row" },
+      el("button", { class: "small", type: "button", title: "Run the steps now (the extra conditions are checked)", disabled: !TRIG_VIEW.some((x) => x.id === t.id), on: { click: () => testTrigger(t.id) } }, "Test now"),
+      el("button", { class: "ghost small danger", type: "button", on: { click: () => { TRIG.splice(ti, 1); notify(true); } } }, "Remove")));
+    return card;
+  }));
+  if (!TRIG.length) box.append(el("p", { class: "empty" }, "No triggers yet."));
+  trigDirty();
+}
+async function testTrigger(id) {
+  const st = $("#trig-status");
+  if (trigDirty()) { st.className = "status err"; st.textContent = "Save first: Test runs the saved version."; return; }
+  st.className = "status"; st.textContent = "Running…";
+  const r = await api("POST", "/api/triggers/test", { id });
+  if (!r.ok) { st.className = "status err"; st.textContent = r.data.error || "Couldn't run it."; return; }
+  TRIG_VIEW = r.data.view || TRIG_VIEW;
+  st.className = "status ok"; st.textContent = r.data.result;
+  renderTriggers();
+}
+$("#trig-add").addEventListener("click", () => {
+  if (!TRIG) return;
+  TRIG.push({ id: "", name: "", on: true, ent: "", attr: "state", from: "", to: "OFF", wait: "5", join: "all", conds: [], steps: [newStep("activity")] });
+  notify(true);
+});
+$("#trig-save").addEventListener("click", async () => {
+  const st = $("#trig-status");
+  st.className = "status"; st.textContent = "Saving…";
+  if (TRIG.some((t) => !t.name.trim())) { st.className = "status err"; st.textContent = "Give every trigger a name."; return; }
+  if (TRIG.some((t) => !t.ent)) { st.className = "status err"; st.textContent = "Pick the device every trigger watches."; return; }
+  const r = await api("POST", "/api/triggers", { triggers: triggersOut(true) });
+  if (!r.ok) { st.className = "status err"; st.textContent = (r.data.errors || [r.data.error]).join(" · "); return; }
+  takeTriggers(r.data);
+  st.className = "status ok"; st.textContent = "Saved. The triggers are watching your devices now.";
+});
+// the last results and "waiting" counters stay current while the tab is open
+setInterval(async () => {
+  if (CUR_TAB !== "trig" || !TRIG || document.hidden) return;
+  const r = await api("GET", "/api/triggers");
+  // redrawn only while nothing in the list has the focus (so typing isn't interrupted)
+  if (r.ok) { TRIG_VIEW = r.data.view || []; if (!document.activeElement?.closest("#trig-list")) renderTriggers(); }
+}, 3000);
 // ---- smart launchers (Smart Launchers tab) ----------------------------------------------------------------
 let launchSaved = "";
 let LAUNCH_VIEW = []; // as the integration reports them (copies, buttons found, current pick)
@@ -5346,6 +5514,7 @@ const TABS = {
   smart: { pane: "#app", intro: "Buttons and pop-up menus for the Remote Self-Control integration. A smart control checks your devices or the remote, then runs the first branch that matches; a quick menu runs the steps of the choice you pick." },
   ret: { pane: "#ret-app", intro: "A ↩ button in your activities that always opens the activity you used before, and start pages: the page an activity opens on, depending on your devices." },
   stats: { pane: "#stats-app", intro: "Statistics: which activities you use, for how long and when, and how much battery they take while the remote is off the dock. Collected by the integration on the remote; the longer it runs, the more reliable the figures." },
+  trig: { pane: "#trig-app", intro: "Triggers: when a device changes (turns on or off, switches input, any value it reports), the integration runs your steps by itself. No button needed." },
   launch: { pane: "#launch-app", intro: "Smart launchers: one button that opens the activity your conditions pick, e.g. Watch ShieldTV if the Shield is on, otherwise Watch RokuTV." },
   ctl: { pane: "#ctl-app", intro: "Point the volume rocker and the touch slider at something else for a while: turn on a Control: <name> switch, and they change a light, a volume or one of your sliders, with the remote's own level pop-ups. Then they go back to the activity's defaults." },
   icons: { pane: "#icons-app", intro: "Show and control your devices: state icons make a button on a page follow a device's state (like a green power icon); sliders control a number like the receiver's volume with the remote's slider pop-up." }
@@ -5367,6 +5536,7 @@ function showTab(which) {
   if (which === "ret") { renderRet(); loadStarts(); }
   if (which === "ctl") renderCtl();
   if (which === "launch") loadLaunchers();
+  if (which === "trig") loadTriggers();
   if (which === "stats") { STATS = null; renderStats(); }
   document.body.classList.toggle("wide", which === "editor");
   if (which === "editor" && !$("#editor-frame").getAttribute("src")) $("#editor-frame").setAttribute("src", "/editor");
@@ -5448,6 +5618,7 @@ const BACKUP_PARTS = [
   ["return", "↩ buttons", (x) => `${(x?.hosts || []).length} activity(ies)`],
   ["pages", "Start pages", (x) => `${(x?.starts || []).length} activity(ies)`],
   ["launchers", "Launchers", (x) => `${(x?.launchers || []).length} launcher(s)`],
+  ["triggers", "Triggers", (x) => `${(x?.triggers || []).length} trigger(s)`],
   ["controls", "Controls", (x) => `${(x?.controls || []).length} control(s)`],
   ["applinks", "App links (Page Editor)", (x) => `${Object.values(x?.links || {}).reduce((n, l) => n + l.length, 0)} app link(s)`]
 ];

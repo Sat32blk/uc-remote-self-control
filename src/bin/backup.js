@@ -1,5 +1,5 @@
 // Backup and restore of everything a user set up in the builder: smart controls, quick menus and sliders,
-// state icons and level pictures, ↩ return buttons, Controls, start pages and launchers. Custom pictures used by them (on the
+// state icons and level pictures, ↩ return buttons, Controls, start pages, launchers and triggers. Custom pictures used by them (on the
 // remote as custom:<file>) are included, so a backup also works after a factory reset or on another remote.
 // Never included: the API key and the remote's address (self_control.json), or caches.
 
@@ -34,6 +34,7 @@ export async function makeBackup(src) {
     controls: src.controls || null,
     pages: src.starts ? { starts: src.starts } : null,
     launchers: src.launchers ? { launchers: src.launchers } : null,
+    triggers: src.triggers ? { triggers: src.triggers } : null,
     applinks: src.appLinks && Object.keys(src.appLinks).length ? { links: src.appLinks } : null,
     return: src.returnCfg ? { hosts: src.returnCfg.hosts || [], screen: src.returnCfg.screen, button: src.returnCfg.button, press: src.returnCfg.press, buttonScope: src.returnCfg.buttonScope, hostCfg: src.returnCfg.hostCfg || {} } : null
   };
@@ -113,6 +114,11 @@ export async function restoreBackup(b, api, which = null) {
     const v = api.validateLaunchers(b.parts.launchers.launchers || []);
     if (v.errors.length) errors.push(...v.errors.map((e) => "Launchers: " + e));
     else plan.push(["launchers", () => api.applyLaunchers(v.launchers)]);
+  }
+  if (want("triggers") && api.validateTriggers) {
+    const v = api.validateTriggers(b.parts.triggers.triggers || []);
+    if (v.errors.length) errors.push(...v.errors.map((e) => "Triggers: " + e));
+    else plan.push(["triggers", () => api.applyTriggers(v.triggers)]);
   }
   if (want("applinks") && api.validateAppLinks) {
     const why = api.validateAppLinks(b.parts.applinks.links);

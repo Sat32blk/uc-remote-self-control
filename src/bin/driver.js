@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as uc from "@unfoldedcircle/integration-api";
 import { CoreClient, CoreError } from "./core.js";
-import { SmartEngine, validateRules, vCond } from "./smart.js";
+import { SmartEngine, validateRules, vCond, vActions } from "./smart.js";
+import { Triggers, validateTriggers, TRIGGER_LIMITS } from "./triggers.js";
 import { startWebServer, builderUrls, lanAddresses } from "./web.js";
 import { checkBackup } from "./backup.js";
 import { listActivities, addTile, PAGE_NAME } from "./tile.js";
@@ -1200,6 +1201,7 @@ let coreEvents = null;
 const eventsLive = () => coreEvents?.state === "connected";
 let pageJumper = null;
 let launchers = null;
+let triggers = null;
 let screenActivity; // activity on screen per the events (undefined = not known yet, null = none)
 const onScreen = () => (screenActivity === undefined ? returnTracker?.current || null : screenActivity);
 function syncCoreEvents() {
@@ -1208,8 +1210,8 @@ function syncCoreEvents() {
   const want = !!(core && connected && !standby && config?.apiKey);
   if (want) {
     if (!coreEvents) coreEvents = new CoreEvents({ address: config.address, apiKey: config.apiKey, log, warn,
-      onChange: (id, attrs) => core?.entityEvent(id, attrs),
-      onOpen: () => core?.clearEntities(),
+      onChange: (id, attrs) => { core?.entityEvent(id, attrs); triggers?.event(id, attrs); },
+      onOpen: () => { core?.clearEntities(); triggers?.reconnected().catch((e) => warn("triggers:", e.message)); },
       onEntity: (id, attrs) => { displayEntityEvent(id, attrs); autoWidgets?.event(id, attrs); },
       onActivity: (id) => {
         screenActivity = id;
@@ -1649,6 +1651,8 @@ buildAndroidEntities();
 setInterval(() => { if (!standby && connected) androidApps.poll().catch(() => {}); }, 10000);
 deviceStates = new DeviceStates({ getCore: () => core, file: path.join(api.getConfigDirPath(), "states_seen.json"), remote: remoteState, log, warn });
 initSmart();
+// Triggers: "when a device changes, do these steps" (run by the smart engine)
+triggers = new Triggers({ smart: () => smart, getCore: () => core, file: path.join(api.getConfigDirPath(), "triggers.json"), log, warn });
 pageJumper = new PageJumper({ getCore: () => core, onScreen, test: (c) => smart.test(c, new Map()), file: path.join(api.getConfigDirPath(), "pages.json"), log, warn });
 // Smart launchers: activity copies that also start an app; the rest of the integration treats a copy as
 // its original activity.
@@ -1844,6 +1848,24 @@ const webServer = startWebServer({
       log(`start pages saved: ${starts.map((s) => s.name || s.activity).join(", ") || "none"}`);
     },
     go: (activity, page) => pageJumper.goTo(activity || null, page)
+  },
+  triggersApi: {
+    get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive() }),
+    config: () => triggers.triggers,
+    validate: (body) => {
+      const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
+      const v = validateTriggers(body, { vCond: (c, p, errs) => vCond(c, p, errs, ctx), vActions: (a, p, errs) => vActions(a, p, errs, ctx) });
+      // a Smart Control a trigger runs must exist
+      if (v.triggers) for (const t of v.triggers) for (const a of t.do) if (a.run && !smart.buttons.some((b) => b.id === a.run)) v.errors.push(`${t.name}: no Smart Control "${a.run}"`);
+      if (v.errors.length) v.triggers = null;
+      return v;
+    },
+    save: (list) => {
+      triggers.replace(list);
+      syncCoreEvents();
+      log(`triggers saved: ${list.map((t) => t.name + (t.on ? "" : " (off)")).join(", ") || "none"}`);
+    },
+    test: (id, checkIf) => triggers.test(id, { checkIf })
   },
   launchersApi: {
     get: () => ({ launchers: launchers.view(), limits: LAUNCHER_LIMITS, scannedAt: launchers.scannedAt ? new Date(launchers.scannedAt).toISOString() : null }),

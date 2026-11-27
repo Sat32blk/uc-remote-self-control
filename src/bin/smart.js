@@ -34,6 +34,7 @@
 //     without "activity" the activity on screen jumps to it, otherwise that activity opens on it next time
 //   { "display": "disp_door", "messages": ["Ding dong", "at the door"], "secs": 1 }
 //     show messages one after another on one of this integration's display sensors
+//   { "run": "smart_x" }                                   run another Smart Control (its own conditions decide)
 //   { "stop": true }
 
 import { readJson, writeText, saveLater } from "./safefile.js";
@@ -120,8 +121,10 @@ export function vActions(list, path, errs, ctx) {
       if (typeof a.display !== "string" || !/^disp_[a-z0-9_]{1,40}$/.test(a.display)) errs.push(`${p}.display: pick a display`);
       if (!Array.isArray(a.messages) || !a.messages.length || a.messages.length > 20 || a.messages.some((m) => typeof m !== "string" || !m.trim() || m.length > 120)) errs.push(`${p}.messages: 1–20 messages of up to 120 characters`);
       if (a.secs !== undefined && !(Number(a.secs) >= 0.5 && Number(a.secs) <= 60)) errs.push(`${p}.secs: 0.5–60 seconds per message`);
+    } else if ("run" in a) {
+      if (typeof a.run !== "string" || !ID_RE.test(a.run)) errs.push(`${p}.run: pick a Smart Control`);
     } else if (!("stop" in a)) {
-      errs.push(`${p}: unknown step (use cmd, self, page, display, delay, wait_until, set_var, save_settings, restore_settings or stop)`);
+      errs.push(`${p}: unknown step (use cmd, self, page, display, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
     }
   });
 }
@@ -370,6 +373,9 @@ export class SmartEngine {
     } else if (a.set_var) {
       this.vars[a.set_var] = String(a.to);
       this.saveVars();
+    } else if (a.run) {
+      // another Smart Control; one already running (e.g. the one calling this) is skipped by run()
+      trail.push(await this.run(a.run));
     } else if (a.stop) {
       return false;
     }

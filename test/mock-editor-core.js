@@ -151,6 +151,7 @@ export function startMockEditorCore(port = 0) {
           const id = decodeURIComponent(m[1]); const i = S.entities.findIndex((e) => e.entity_id === id);
           if (M === "PATCH") { if (i < 0) return send(404, { message: "nf" }); if (body.name) S.entities[i].name = body.name; return send(200, S.entities[i]); }
           if (M === "DELETE") { if (i < 0) return send(404, { message: "nf" }); S.entities.splice(i, 1); return send(200, { message: "deleted" }); }
+          if (M === "GET") { const e = entityList().find((x) => x.entity_id === id); if (e) return send(200, e); }
         }
         // activities
         if (p === "/activities" && M === "GET") return send(200, page(Object.entries(S.activities).map(([entity_id, a]) => ({ entity_id, name: a.name, attributes: { state: a.state } })), q));

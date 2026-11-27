@@ -137,7 +137,7 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   return { devices, activities, own };
 }
 
-export function startWebServer({ androidApi, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
+export function startWebServer({ androidApi, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
   /** Everything set up here as one backup; withPictures = include the custom pictures (base64). */
   async function buildBackup(withPictures) {
     const core = getCore();
@@ -153,6 +153,7 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
       returnCfg: ret.cfg,
       starts: pagesApi ? pagesApi.starts() : null,
       launchers: launchersApi ? launchersApi.config() : null,
+      triggers: triggersApi ? triggersApi.config() : null,
       appLinks: (() => { try { return dataDir ? readJsonFile(path.join(dataDir, "app_links.json")) : null; } catch { return null; } })(),
       downloadIcon: async (id) => (await core.download(`/resources/Icon/${encodeURIComponent(id)}`)).body,
       withPictures
@@ -177,6 +178,8 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
       applyStarts: (x) => pagesApi.save(x),
       validateLaunchers: launchersApi ? (x) => launchersApi.validate({ launchers: x }) : null,
       applyLaunchers: (x) => launchersApi.save(x),
+      validateTriggers: triggersApi ? (x) => triggersApi.validate({ triggers: x }) : null,
+      applyTriggers: (x) => triggersApi.save(x),
       validateAppLinks: dataDir ? (x) => checkAppLinks(x) : null,
       applyAppLinks: (x) => { fs.mkdirSync(dataDir, { recursive: true }); writeText(path.join(dataDir, "app_links.json"), JSON.stringify(x, null, 1)); }
     }, which);
@@ -447,6 +450,27 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
       send(res, 200, { ok: true, starts: pagesApi.starts() });
     },
     // ---- smart launchers ----
+    // ---- triggers ----
+    "GET /api/triggers": async (req, res) => {
+      if (!triggersApi) return send(res, 404, { error: "Triggers aren't available." });
+      send(res, 200, triggersApi.get());
+    },
+    "POST /api/triggers": async (req, res) => {
+      if (!triggersApi) return send(res, 404, { error: "Triggers aren't available." });
+      const v = triggersApi.validate(await readJson(req));
+      if (v.errors.length) return send(res, 422, { ok: false, errors: v.errors });
+      triggersApi.save(v.triggers);
+      send(res, 200, { ok: true, ...triggersApi.get() });
+    },
+    "POST /api/triggers/test": async (req, res) => {
+      if (!triggersApi) return send(res, 404, { error: "Triggers aren't available." });
+      const body = await readJson(req);
+      try {
+        send(res, 200, { ok: true, result: await triggersApi.test(String(body.id || ""), body.checkIf !== false), ...triggersApi.get() });
+      } catch (e) {
+        send(res, 400, { ok: false, error: e.message });
+      }
+    },
     "GET /api/launchers": async (req, res) => {
       if (!launchersApi) return send(res, 404, { error: "not available" });
       send(res, 200, launchersApi.get());

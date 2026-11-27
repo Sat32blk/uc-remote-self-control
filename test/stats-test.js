@@ -9,7 +9,7 @@ const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++
 const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "stats-")), "statistics.json");
 const S = new Stats({ file, originalOf: (id) => (id === "uc.main.copy" ? "uc.main.tv" : id) });
 const act = (id, on, name = id) => ({ entity_id: id, name: { en: name }, attributes: { state: on ? "ON" : "OFF" } });
-let t = Date.UTC(2026, 9, 27, 18, 0), lvl = 80;
+let t = Math.floor(Date.now() / 864e5) * 864e5 - 2 * 864e5 + 18 * 36e5, lvl = 80; // two days ago, 18:00 UTC (settings prune by the real clock)
 const tick = (acts, screen, docked = false) => { S.tick(t, acts, screen, { level: Math.round(lvl), charging: docked, on_charger: docked }); t += 20000; };
 // 30 minutes of Watch TV, screen on half the time, battery dropping 3 points
 for (let i = 0; i < 90; i++) { tick([act("uc.main.tv", true, "Watch TV")], i % 2 ? "on" : "off"); lvl -= 3 / 90; }
