@@ -7,6 +7,7 @@ import { startWebServer } from "../src/bin/web.js";
 import { CoreClient } from "../src/bin/core.js";
 import { SmartEngine, vCond, vActions } from "../src/bin/smart.js";
 import { Triggers, validateTriggers, TRIGGER_LIMITS } from "../src/bin/triggers.js";
+import { DeviceStates } from "../src/bin/states.js";
 import * as MOCK from "./mock-editor-core.js";
 import { startMockEditorCore, calls, TV } from "./mock-editor-core.js";
 const mock = await startMockEditorCore(0);
@@ -24,11 +25,12 @@ const triggersApi = {
   save: (list) => trg.replace(list),
   test: (id, checkIf) => trg.test(id, { checkIf })
 };
+const states = new DeviceStates({ getCore: () => core, file: path.join(dataDir, "states_seen.json") });
 const port = 21530;
 startWebServer({ port, pagePath: new URL("../src/bin/web/builder.html", import.meta.url).pathname, editorPath: new URL("../src/bin/web/editor.html", import.meta.url).pathname, dataDir,
   getCore: () => core, makePinClient: (pin) => new CoreClient(addr, { pin }), smart: () => smart, controls: () => ({}), settings: {},
   loadRulesText: () => ({ text: JSON.stringify({ buttons: [{ id: "smart_lights", name: "Lights", if: true, do: [{ cmd: "light.on", entity: "hass.main.light.lamp" }] }] }) }), defaultRulesText: () => "{}",
-  saveRules: () => {}, validate: () => [], stateIcons: () => ({}), validateIcons: () => ({ errors: [] }), extras: () => ({}), controlsApi: {}, deviceStates: () => ({}), validateExtras: () => ({ errors: [] }),
+  saveRules: () => {}, validate: () => [], stateIcons: () => ({}), validateIcons: () => ({ errors: [] }), extras: () => ({}), controlsApi: {}, deviceStates: () => states, validateExtras: () => ({ errors: [] }),
   returnSettings: async () => ({}), saveReturn: async () => [], triggersApi, onScreen: () => "uc.main.watch", version: "test", log: () => {}, warn: () => {} });
 await new Promise((r) => setTimeout(r, 300));
 const base = `http://127.0.0.1:${port}`;
@@ -102,6 +104,15 @@ await pg.uncheck("#tg0-on2"); await pg.click("#trig-save");
 await pg.waitForFunction(() => /Saved/.test(document.querySelector("#trig-status")?.textContent || ""), null, { timeout: 8000 });
 ok(await pg.$eval("#trig-list .card", (c) => c.classList.contains("off")) && JSON.parse(fs.readFileSync(path.join(dataDir, "triggers.json"), "utf8")).triggers[0].on === false, "switched off: saved as off and shown dimmed");
 await pg.screenshot({ path: SH + "/trig2.png", fullPage: true });
+ok(await pg.isVisible("#tour-btn"), "▶ Show me how is there on the Triggers tab");
+await pg.waitForSelector("#sp-trig-d", { timeout: 8000 });
+await pg.selectOption("#sp-trig-d", TV);
+await pg.waitForFunction(() => /state/i.test(document.querySelector("#states-trig .states-body")?.innerText || "") && document.querySelectorAll("#states-trig .states-body button, #states-trig .states-body td, #states-trig .states-body li").length > 1, null, { timeout: 10000 });
+ok(true, "Device states (live) works on the Triggers tab");
+await pg.click("#trig-expand");
+await pg.click("#trig-list details.heard summary");
+ok(/Heard lately \([1-9]/.test(await pg.$eval("#trig-list details.heard", (d) => d.innerText)), "Heard lately lists what the TV did (" + (await pg.$eval("#trig-list details.heard", (d) => d.innerText)).replace(/\n/g, " | ") + ")");
+await pg.screenshot({ path: SH + "/trig3.png", fullPage: true });
 console.log("screenshots:", SH);
 ok(!errs.length, "no page errors " + errs.join("; "));
 trg.stop(); await b.close(); process.exit(fails ? 1 : 0);

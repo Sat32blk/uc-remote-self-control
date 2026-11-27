@@ -86,6 +86,7 @@ export class Triggers {
     this.pending = new Map(); // trigger id -> { timer, value, at }
     this.busyUntil = new Map(); // trigger id -> ms (running, or just finished)
     this.status = new Map(); // trigger id -> { at, text, fired }
+    this.heard = new Map(); // trigger id -> [{ at, from, to, what }] newest first: what the watched value did, and why it ran or not
     try { this.triggers = readJson(file).triggers || []; } catch { this.triggers = []; }
   }
 
@@ -147,12 +148,34 @@ export class Triggers {
     return true;
   }
 
+  /** Keeps the last few values the trigger heard, with what it made of each (shown in the builder). */
+  hear(t, prev, val, what) {
+    const l = this.heard.get(t.id) || [];
+    l.unshift({ at: new Date(this.now()).toISOString(), from: prev === undefined ? null : prev, to: val, what });
+    this.heard.set(t.id, l.slice(0, 8));
+  }
+
+  /** Why a change does or doesn't start this trigger, in plain words. */
+  explain(t, prev, val) {
+    if (prev === undefined) return "first value heard, nothing to compare with yet";
+    if (prev === val) return null; // a repeat: not worth listing
+    const from = asList(t.when.from), to = asList(t.when.to);
+    if (from.length && !from.includes(prev)) return `not from ${from.join(" / ")}`;
+    if (to.length && !to.includes(val)) return `not to ${to.join(" / ")}`;
+    if (!from.length && GLITCH.has(prev)) return `ignored: came back from ${prev || "nothing"}`;
+    if (!to.length && GLITCH.has(val)) return `ignored: device went ${val || "silent"} (type ${val || "it"} in "to" to use it)`;
+    return "matches";
+  }
+
   changed(t, prev, val) {
+    const why = this.explain(t, prev, val);
+    if (why && why !== "matches") this.hear(t, prev, val, why);
     const p = this.pending.get(t.id);
     if (p && p.value !== val) { clearTimeout(p.timer); this.pending.delete(t.id); this.note(t, `${val || "nothing"} came before the wait ended: not run`); }
     if (!this.matches(t, prev, val)) return;
-    if ((this.busyUntil.get(t.id) || 0) > this.now()) return;
+    if ((this.busyUntil.get(t.id) || 0) > this.now()) { this.hear(t, prev, val, "ignored: its own steps are still running (or just ran)"); return; }
     const wait = Number(t.wait) || 0;
+    this.hear(t, prev, val, wait ? `matches: waiting ${wait} s` : "matches: running");
     if (!wait) { this.fire(t, `${prev} → ${val}`); return; }
     const timer = setTimeout(() => {
       this.pending.delete(t.id);
@@ -202,7 +225,7 @@ export class Triggers {
     return this.triggers.map((t) => {
       const p = this.pending.get(t.id);
       return { id: t.id, last: this.status.get(t.id) || null, waiting: p ? Math.max(0, Math.round(((Number(t.wait) || 0) * 1000 - (this.now() - p.at)) / 1000)) : null,
-        current: this.last.has(this.keyOf(t)) ? this.last.get(this.keyOf(t)) : null };
+        current: this.last.has(this.keyOf(t)) ? this.last.get(this.keyOf(t)) : null, heard: this.heard.get(t.id) || [] };
     });
   }
 

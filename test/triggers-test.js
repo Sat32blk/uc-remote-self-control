@@ -89,6 +89,9 @@ trg.event(TV, { volume: 20 });
 await sleep(20);
 ok(sent.length === 1, "other devices and other values are ignored");
 
+const h = trg.view().find((v) => v.id === "trg_tv_off").heard;
+ok(h.length && h.some((x) => /matches/.test(x.what)) && trg.view().find((v) => v.id === "trg_any").heard.some((x) => /UNAVAILABLE|ignored/.test(x.what)), "each trigger keeps what it heard and why it ran or not (" + h.map((x) => x.what).join(" | ") + ")");
+
 // ---- the wait ----
 const t2 = new Triggers({ smart: () => smart, getCore: () => core, file: path.join(dir, "t2.json") });
 ents[TV].state = "ON";

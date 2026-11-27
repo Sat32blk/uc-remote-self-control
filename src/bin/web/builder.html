@@ -395,6 +395,7 @@ details textarea { width: 100%; min-height: 120px; margin-block: 8px; }
 .pane-side .stable td.now { overflow-wrap: normal; }
 .pane-side .stable td:nth-child(3) { grid-column: 1 / -1; padding-top: 0; }
 .card.off { opacity: .6; }
+details.heard { margin: 2px 0 8px; font-size: 13px; } details.heard ul { margin: 4px 0; padding-left: 20px; } details.heard summary { cursor: pointer; color: var(--mute, #666); }
 .card.trig .trighead { display: flex; align-items: center; gap: 10px; }
 .card.trig .trigsum { flex: 1; min-width: 0; cursor: pointer; display: flex; flex-direction: column; }
 .card.trig .trigsum .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1646,7 +1647,16 @@ function trigResult(t) {
   if (v.current !== null && v.current !== undefined) box.append("Now: ", el("b", {}, v.current || "–"), " · ");
   if (v.waiting !== null && v.waiting !== undefined) box.append(el("b", {}, `waiting ${v.waiting} s…`), " · ");
   box.append(v.last ? `Last: ${new Date(v.last.at).toLocaleString()} · ${v.last.text}` : "Hasn't run yet.");
-  return box;
+  if (!t._open) return box;
+  // what the watched value did lately, and what the trigger made of it (why it ran or not)
+  const heard = v.heard || [];
+  const wrap = el("div", {}, box);
+  wrap.append(el("details", { class: "heard", open: !!t._heard, on: { toggle: (e) => { t._heard = e.target.open; } } }, el("summary", {}, `Heard lately (${heard.length})`),
+    heard.length ? el("ul", {}, ...heard.map((h) => el("li", {}, `${new Date(h.at).toLocaleTimeString()} · ${h.from === null ? "" : (h.from || "–") + " → "}${h.to || "–"} · ${h.what}`)))
+      : el("p", { class: "hint" }, v.current === null || v.current === undefined
+        ? "Nothing yet, and its current value couldn't be read: check the device is on the remote and that it reports this value (Device states, on the right)."
+        : "No changes heard since the integration started. Change the device now and watch this list.")));
+  return wrap;
 }
 function renderTriggers() {
   const box = $("#trig-list");
@@ -2219,7 +2229,7 @@ function startStates(where) {
   readStates(where);
   st.timer = setInterval(() => { if (det.open && !det.closest(".pane").hidden && !document.hidden) readStates(where); }, 2000);
 }
-for (const where of ["smart", "icons", "ret"]) $(`#states-${where}`).addEventListener("toggle", () => startStates(where));
+for (const where of ["smart", "icons", "ret", "launch", "trig"]) $(`#states-${where}`).addEventListener("toggle", () => startStates(where));
 
 function render() {
   const e = ED.smart;
@@ -5040,6 +5050,15 @@ TOURS["ret:starts"] = { title: "Start pages", steps: [
   { t: () => $("#starts-save")?.closest(".row"), h: "3 · Save", p: "<b>Save start pages</b> appears here once you've changed something.", try: false },
   { t: () => tvis('#ret-app details.panel[data-sec="starts"]'), h: "How page jumps work", p: "The remote has no \"go to page\" command; open this to see how the integration does it. To jump to a page while you're in an activity, use the <b>Go to page</b> step in a smart control or quick menu." }
 ] };
+TOURS["trig:trig"] = { title: "Triggers", steps: [
+  { t: "#tour-btn", h: "Triggers: a quick tour", p: "A trigger does something by itself when a device changes, no button needed: <i>when the TV turns off while Movie night is running → turn Movie night off</i>. It runs inside the integration, so there's nothing to add to an activity." },
+  { t: "#trig-add", h: "1 · Add a trigger", p: "Give it a name, then fill in <b>When</b>, <b>Only if</b> and <b>Then</b>. New triggers start as \"changes to OFF for 5 seconds\"." },
+  { t: () => $("#trig-list .branch[data-part=when]") || $("#trig-list"), h: "2 · When", p: "Pick the device (or an activity) and what to watch: <b>state</b> is on / off; others are the values it reports, like source or volume. <b>From</b> and <b>to</b> are optional (empty = anything). <b>And stays that way for</b> ignores quick blinks. Not sure what your device reports? Watch it in <b>Device states</b> on the right while you turn it off: a TV that drops off the network shows UNAVAILABLE, not OFF." },
+  { t: () => $("#trig-list .branch[data-part=if]") || $("#trig-list"), h: "3 · Only if", p: "Optional extra conditions, checked when it fires: an activity running, the time of day, another device's value…" },
+  { t: () => $("#trig-list .branch[data-part=then]") || $("#trig-list"), h: "4 · Then", p: "The steps: device commands, <b>Start / stop an activity</b>, <b>Run a Smart Control</b>, waits, the remote's own controls." },
+  { t: () => $("#trig-save")?.closest(".row"), h: "5 · Save, then test", p: "<b>Save triggers</b> appears once you've changed something. After saving, <b>Test now</b> runs the steps (checking the conditions), and each trigger shows what its device reports <b>now</b> and its <b>last</b> result. ▸ / ▾ minimise and expand a trigger.", try: false },
+  { t: "#states-trig", h: "Device states (live)", p: "Pick a device to see every value it reports, updated every 2 seconds. Click a value field in a trigger first, then a value here to fill it in." }
+] };
 TOURS["launch:launch"] = { title: "Smart Launchers", steps: [
   { t: "#tour-btn", h: "Smart Launchers: a quick tour", p: "A launcher is one button that opens the activity your conditions pick: <i>if the Shield is on → Watch ShieldTV, otherwise → Watch RokuTV</i>. <b>Beta:</b> it creates activities on your remote, so make a backup in the web configurator first." },
   { t: "#launch-add", h: "1 · Add a launcher", p: "Each launcher lists activities with a condition each, checked top to bottom, and optional extra steps to run after the activity starts." },
@@ -5239,7 +5258,7 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft" && !e.target.closest?.("input, select, textarea")) tourGo(-1);
 });
 
-const SECS = { stats: [["overview", "Overview"], ["acts", "Activities"], ["battery", "Battery"], ["data", "Data"]], smart: [["smart", "Smart controls"], ["menu", "Quick menus"]], icons: [["icon", "State icons"], ["slider", "Sliders"], ["display", "Displays"], ["auto", "Auto Widgets"]], ret: [["ret", "↩ buttons"], ["starts", "Start pages"]], ctl: [["ctl", "Controls"], ["set", "Settings"]], launch: [["launch", "Launchers"]] };
+const SECS = { stats: [["overview", "Overview"], ["acts", "Activities"], ["battery", "Battery"], ["data", "Data"]], smart: [["smart", "Smart controls"], ["menu", "Quick menus"]], icons: [["icon", "State icons"], ["slider", "Sliders"], ["display", "Displays"], ["auto", "Auto Widgets"]], ret: [["ret", "↩ buttons"], ["starts", "Start pages"]], ctl: [["ctl", "Controls"], ["set", "Settings"]], launch: [["launch", "Launchers"]], trig: [["trig", "Triggers"]] };
 const PIC_SECS = { smart: ["menu"], icons: ["icon", "slider"], ret: ["ret"], launch: ["launch"] };
 const SEC = {};
 try { Object.assign(SEC, JSON.parse(localStorage.getItem("scb_secs") || "{}")); } catch {}
@@ -5253,6 +5272,7 @@ function secStatus(tab) {
     if (tab === "ret") return $("#ret-status").textContent || (RET ? n(RET.cfg.hosts.length, "activity with ↩", "activities with ↩") : "");
     if (tab === "ctl") return CTL ? n(CTL.controls.length, "control", "controls") : "";
     if (tab === "launch") return LAUNCH ? n(LAUNCH.length, "launcher", "launchers") : "";
+    if (tab === "trig") return TRIG ? `${n(TRIG.length, "trigger", "triggers")}${TRIG.some((t) => !t.on) ? ` · ${TRIG.filter((t) => !t.on).length} off` : ""}` : "";
     if (tab === "stats") return STATS && !STATS.error ? n(STATS.uses.length, "activity use", "activity uses") + " collected" : "";
   } catch {}
   return "";
@@ -5614,7 +5634,7 @@ async function loadAll() {
   $("#login").hidden = true; $("#tabs").hidden = false; $("#session-bar").hidden = false;
   await Promise.all([loadExtras(), loadReturn(), loadControls(), loadSeen(), loadDisplays()]);
   loadOffers().then(() => { if (OFFERS.length) redrawAll(); }).catch(() => {});
-  startStates("smart"); startStates("icons"); startStates("ret"); startStates("launch");
+  startStates("smart"); startStates("icons"); startStates("ret"); startStates("launch"); startStates("trig");
   changed(true);
   let tab = "editor";
   try { tab = localStorage.getItem("scb_tab") || "editor"; } catch {}
