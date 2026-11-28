@@ -1144,6 +1144,7 @@ async function cleanupAll({ pictures = false, revoke = false } = {}) {
     catch (e) { problems.push(`${label}: ${e.message}`); }
   };
   stopPolling(); // nothing may write in between
+  coreEvents?.stop();
   await step("state icons", async () => { const n = stateIcons.icons.length; const r = await stateIcons.replace([]); if (r.errors?.length) throw new Error(r.errors.join("; ")); return n ? `${n} state icon(s) / level picture(s) removed, buttons back to their own look` : null; });
   await step("launchers", () => launchers.removeAll());
   await step("↩ buttons", () => returnTracker.removeAll());
@@ -1207,7 +1208,9 @@ const onScreen = () => (screenActivity === undefined ? returnTracker?.current ||
 function syncCoreEvents() {
   // always on while connected: besides the features below, the events keep the device values the
   // integration reads current, so it seldom has to ask the remote (see CoreClient)
-  const want = !!(core && connected && !standby && config?.apiKey);
+  // While the remote sleeps they stay on only if a trigger is switched on: a device changing while
+  // nobody holds the remote (the TV turned off with its own remote) is exactly what triggers are for.
+  const want = !!(core && connected && config?.apiKey && (!standby || triggers?.triggers.some((t) => t.on)));
   if (want) {
     if (!coreEvents) coreEvents = new CoreEvents({ address: config.address, apiKey: config.apiKey, log, warn,
       onChange: (id, attrs) => { core?.entityEvent(id, attrs); triggers?.event(id, attrs); },
@@ -1229,7 +1232,7 @@ function syncCoreEvents() {
 }
 
 function stopPolling() {
-  coreEvents?.stop();
+  syncCoreEvents(); // stops the events, unless triggers need them while the remote sleeps
   if (pollTimer) clearInterval(pollTimer);
   if (returnTimer) clearInterval(returnTimer);
   pollTimer = null;
@@ -1850,7 +1853,7 @@ const webServer = startWebServer({
     go: (activity, page) => pageJumper.goTo(activity || null, page)
   },
   triggersApi: {
-    get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive() }),
+    get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive(), standby }),
     config: () => triggers.triggers,
     validate: (body) => {
       const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
