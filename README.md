@@ -143,7 +143,10 @@ Things that happen by themselves when a device changes, no button needed: *when 
 - **Only if:** optional extra conditions, the same as Smart Controls' (an activity running, the time of day, another device's value…).
 - **Then:** the same steps as Smart Controls, plus **Start / stop an activity** and **Run a Smart Control**.
 - **Safe by design:** a repeat of the same value, the first value after the integration starts, and a device dropping off the network (UNAVAILABLE / UNKNOWN) don't count; while a trigger's steps run (and 2 s after), its own changes don't start it again.
-- Each trigger can be switched off, has **Test now**, and shows its last result (also on the Smart Controls: Last Result sensor). Only devices that report their state can start a trigger (network and Home Assistant devices, activities); infrared-only devices can't.
+- Each trigger can be switched off, has **Test now**, and shows its last result (also on the Smart Controls: Last Result sensor) and **Heard lately**: the last values its device reported and why each did or didn't start it (e.g. *not to OFF*, *device went UNAVAILABLE*). Expand / minimise each trigger; minimised it's one line saying what it does. **Show me how** gives a guided tour, and **Device states (live)** sits beside it.
+- Triggers keep working **while the remote sleeps**: with at least one trigger on, the integration stays connected to the remote's device changes during standby.
+- Only devices that report their state can start a trigger (network and Home Assistant devices, activities); infrared-only devices can't.
+- **Tip:** some network TVs (e.g. Samsung) still report ON for a while after being switched off, and then ignore "on". If a trigger turns such a TV on right after it was switched off, give it a longer wait (e.g. 60 s).
 
 ### Displays
 
@@ -420,7 +423,7 @@ A **trigger** (Triggers tab, saved in `triggers.json`) uses the same conditions 
 
 ## Changes
 
-- **1.6.0:** **[Triggers](#triggers)** (new tab): when a device changes (turns on or off, switches input, any value it reports), run steps by itself, with an optional wait and extra conditions: e.g. the TV turning off ends Movie night. Steps can now also **start / stop an activity** and **run a Smart Control** (in Smart Controls and quick menus too). Triggers are included in backups.
+- **1.6.0:** **[Triggers](#triggers)** (new tab): when a device changes (turns on or off, switches input, any value it reports), run steps by itself, with an optional wait and extra conditions: e.g. the TV turning off ends Movie night. They keep working while the remote sleeps; each shows **Heard lately** (why it ran or not), expands / minimises, and has a guided tour. Steps can now also **start / stop an activity** and **run a Smart Control** (in Smart Controls and quick menus too). Triggers are included in backups.
 - **1.5.2:** Android apps: no apps page maker and no picture picker (Browse still shows a matching picture where one exists). The apps entity is added to activities by hand, and **Change apps** adds or removes apps on it later. (1.5.1 was a test build with an Add-to-activity button, now gone.)
 - **1.5.0:** **[Android apps](#android-apps)** (Page Editor › Devices & integrations): a built-in adb client that connects to an Android TV over network debugging, scans its apps, and adds one **apps media player** per TV with your picked apps as inputs, their pictures, the app in front on its widget, and a **Browse** screen with Favorites, Recently used, All apps, your folders and search. **Make an apps page** puts the widget and a button per app on an activity page. The old App links card is gone (Android stopped opening apps by link); Android TV integrations point to Android apps instead.
 - **1.4.10:** Page Editor › Entities: entities that aren't on the remote any more are shown in red with **Clean up**, which removes them from the activity together with the page items, keys, touch slider and Start/Stop steps that still use them.
