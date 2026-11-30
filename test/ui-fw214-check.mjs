@@ -40,7 +40,7 @@ await open();
 // ---- page background ----
 ok(await pg.isVisible("#pbg"), "2.14: the page has a Background… button");
 await pg.click("#pbg");
-await pg.waitForSelector("#tp .bgtiles");
+await pg.waitForSelector("#tp .bgtiles", { timeout: 8000 }).catch(async (e) => { console.log("ERRS", errs); throw e; });
 await pg.setInputFiles("#tp input[type=file]", picFile);
 await pg.waitForFunction(() => /Uploaded/.test(document.querySelector("#tp .status")?.textContent || ""), null, { timeout: 10000 });
 const sz = jpegSize(ups.at(-1).data);

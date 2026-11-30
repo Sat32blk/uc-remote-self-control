@@ -2211,11 +2211,6 @@ function restoreNewActButton() {
   const x = el("button", { class: "btn small danger", type: "button", title: "Delete this activity from the remote", disabled: !a?.editable }, "Delete");
   x.addEventListener("click", () => deleteAct(x));
   $("#newact-box").replaceChildren(r, d, b, x);
-// ---- a small dialog (page background)
-const tpOpen = (title, ...kids) => { $("#tp").replaceChildren(el("div", { class: "tprow", style: "justify-content:space-between" }, el("h2", { id: "tp-title" }, title), el("button", { class: "btn small", type: "button", "aria-label": "Close", on: { click: tpClose } }, "✕")), ...kids); $("#tp-bg").classList.remove("hidden"); };
-const tpClose = () => $("#tp-bg").classList.add("hidden");
-$("#tp-bg").addEventListener("click", (e) => { if (e.target.id === "tp-bg") tpClose(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#tp-bg").classList.contains("hidden")) tpClose(); });
 }
 function renameActForm() {
   const a = act(), box = $("#newact-box");
@@ -2728,6 +2723,11 @@ function paintBg(node, b) {
   node.style.backgroundPosition = o ? `center,center ${BG_ALIGN[o.align]}` : "";
   node.style.backgroundRepeat = o ? "no-repeat" : "";
 }
+// ---- a small dialog (page background)
+const tpOpen = (title, ...kids) => { $("#tp").replaceChildren(el("div", { class: "tprow", style: "justify-content:space-between" }, el("h2", { id: "tp-title" }, title), el("button", { class: "btn small", type: "button", "aria-label": "Close", on: { click: tpClose } }, "✕")), ...kids); $("#tp-bg").classList.remove("hidden"); };
+const tpClose = () => $("#tp-bg").classList.add("hidden");
+$("#tp-bg").addEventListener("click", (e) => { if (e.target.id === "tp-bg") tpClose(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#tp-bg").classList.contains("hidden")) tpClose(); });
 function openBackground() {
   const a = act(), pg = page();
   if (!a.editable) return;
