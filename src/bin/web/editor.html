@@ -155,6 +155,7 @@ input[type=number]{width:70px}
 .item.sensor .val{font-size:20px;font-weight:700}
 .item.stale{border-color:#dc2626 !important;opacity:.75}
 .item.select .box{border:1px solid #4b5563;border-radius:6px;padding:4px 10px;font-size:13px;width:90%;display:flex;justify-content:space-between}
+.item.webview .wv{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:100%;text-align:center;font-size:12px}
 .item.media{flex-direction:row;gap:10px;justify-content:flex-start;padding:8px}
 .item.media .art{width:48px;height:48px;border-radius:8px;background:linear-gradient(135deg,#7c2d12,#1e3a8a);flex:none}
 .item.media .meta{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
@@ -439,6 +440,11 @@ details.more summary{cursor:pointer;font-weight:600}
 :root[data-theme="config"] .card{border-radius:18px}
 :root[data-theme="config"] .btn{border-radius:999px}
 .modalbg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:30px 16px;overflow:auto}
+.tpmodal{width:min(860px,100%) !important}
+.tpmodal h2{margin:0;font-size:18px}.tpmodal .tprow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bgwrap{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}.bgprev{width:150px;aspect-ratio:480/800;border-radius:12px;background:#000;color:#888;display:grid;place-items:center;font-size:12px;flex:none}
+.bgtiles{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto}.bgtile{width:64px;height:96px;border:2px solid var(--line);border-radius:8px;background:#222 center/cover no-repeat;color:#ddd;font:inherit;font-size:11px;cursor:pointer;padding:2px}
+.bgtile.on{border-color:#3b82f6;box-shadow:0 0 0 2px #3b82f6}.bgtile.none{background:#1c1c20}
 .modal{width:min(1240px,100%);display:flex;flex-direction:column;gap:12px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 .wzgrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px}
 @media (max-width:900px){.wzgrid{grid-template-columns:1fr}}
@@ -550,6 +556,7 @@ details.more summary{cursor:pointer;font-weight:600}
         <span class="grp tbpage"><span class="lab">Pages</span><span class="pagetabs" id="pagetabs"></span></span>
         <span class="grp tbpage"><span class="lab">Name</span><input type="text" id="pname" maxlength="40" aria-label="Page name" style="width:130px"></span>
         <span class="grp tbpage"><span class="lab">Grid</span><input type="number" id="gw" min="1" max="10" aria-label="Grid width"><span class="lab">×</span><input type="number" id="gh" min="1" max="12" aria-label="Grid height"></span>
+        <span class="grp tbpage"><button class="btn small hidden" id="pbg" type="button" title="A picture behind this page's buttons (Remote firmware 2.14 and newer)">🖼 Background…</button></span>
         <span class="grp tbpage"><button class="btn small" id="pleft" type="button" title="Move page left" aria-label="Move page left">←</button><button class="btn small" id="pright" type="button" title="Move page right" aria-label="Move page right">→</button><button class="btn small danger" id="pdel" type="button">Delete page</button></span>
         <span class="hint tbseq hidden" id="seq-sum"></span>
         <span class="grp" style="margin-left:auto"><span class="lab">On screen now</span><b id="onscreen" class="hint"></b></span>
@@ -712,6 +719,9 @@ details.more summary{cursor:pointer;font-weight:600}
 
   <!-- ================= START & OFF SEQUENCES ================= -->
   <!-- ================= DEVICE SETUP (opens when a device is added to an activity) ================= -->
+  <div class="modalbg hidden" id="tp-bg">
+    <section class="card modal tpmodal" role="dialog" aria-modal="true" aria-labelledby="tp-title" id="tp"></section>
+  </div>
   <div class="modalbg hidden" id="wz-bg">
     <section class="card modal" role="dialog" aria-modal="true" aria-labelledby="wz-title" id="wz"></section>
   </div>
@@ -797,7 +807,7 @@ details.more summary{cursor:pointer;font-weight:600}
           <h2>Home screen groups</h2>
           <button class="btn" id="addroom" type="button">+ Add a group</button>
         </div>
-        <p class="hint" style="margin:6px 0 12px">Drag activities and devices from the right into a group; drag tiles to reorder or move them. <b>Pictures:</b> drag one from the Pictures window onto a tile, or click a picture and then the tile: it becomes that activity's or device's icon (everywhere on the remote). Each group can have its own background picture (275 × 480, up to 1 MB on the remote).</p>
+        <p class="hint" style="margin:6px 0 12px">Drag activities and devices from the right into a group; drag tiles to reorder or move them. <b>Pictures:</b> drag one from the Pictures window onto a tile, or click a picture and then the tile: it becomes that activity's or device's icon (everywhere on the remote). Each group can have its own background picture (480 × 275, up to 1 MB on the remote).</p>
         <div class="homecols" id="rooms"></div>
       </section>
       <section class="card">
@@ -1235,6 +1245,10 @@ let S = { activities: [], home: [], onScreen: null };
 let SAVED = clone(S);
 const BASE = {}; // activity id -> { name, raw activity, pages: { page_id: raw page } }
 let model = "ucr3"; // "ucr3" | "ucr2": from the remote's model number
+let FW = ""; // the remote's firmware (os), e.g. "2.14.0"
+/** firmware at least a.b.c */
+const fwAtLeast = (want) => { const a = String(FW).split(/[.-]/).map(Number), b = want.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; } return true; };
+const CAN_BG = () => fwAtLeast("2.14.0"), CAN_WEB = () => fwAtLeast("2.14.0");
 let modelKnown = false;
 const MODEL_KEYS = {
   ucr3: ["BACK", "HOME", "POWER", "VOLUME_UP", "VOLUME_DOWN", "CHANNEL_UP", "CHANNEL_DOWN", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_MIDDLE", "MUTE", "RECORD", "MENU", "VOICE", "PREV", "STOP", "PLAY", "NEXT"],
@@ -1247,7 +1261,7 @@ const HGROUPS = {}; // device group id -> name (the remote's entity groups)
 
 function itemIn(it) {
   return { id: nid("i"), type: it.type, icon: it.icon || null, text: it.text || "", cmd: it.command ? keyOf(it.command) : null,
-    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || null,
+    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || it.webview?.webview_id || null,
     loc: { x: it.location?.x || 0, y: it.location?.y || 0 }, size: { w: it.size?.width || 1, h: it.size?.height || 1 }, raw: it };
 }
 function itemOut(x) {
@@ -1262,6 +1276,7 @@ function itemOut(x) {
   if (x.type === "media_player") o.media_player_id = x.entity;
   if (x.type === "select") o.select = { ...(o.select || {}), select_id: x.entity }; else delete o.select;
   if (x.type === "sensor") o.sensor = { ...(o.sensor || {}), sensor_id: x.entity }; else delete o.sensor;
+  if (x.type === "webview") o.webview = { ...(o.webview || {}), webview_id: x.entity }; else delete o.webview;
   return o;
 }
 function stepIn(s) {
@@ -1296,7 +1311,7 @@ function sliderOut(v) {
 }
 function activityIn(a) {
   const o = a.options || {};
-  const pages = (o.user_interface?.pages || []).map((p) => ({ id: p.page_id, name: p.name || "", grid: { w: p.grid?.width || 4, h: p.grid?.height || 6 }, items: (p.items || []).map(itemIn) }));
+  const pages = (o.user_interface?.pages || []).map((p) => ({ id: p.page_id, name: p.name || "", grid: { w: p.grid?.width || 4, h: p.grid?.height || 6 }, items: (p.items || []).map(itemIn), bg: p.background?.image ? clone(p.background) : null }));
   const buttons = {};
   for (const b of o.button_mapping || []) {
     const m = {};
@@ -1306,10 +1321,11 @@ function activityIn(a) {
   }
   const copyOf = COPIES[a.entity_id] || null;
   const x = { id: a.entity_id, name: txt(a.name) || a.entity_id, editable: o.editable !== false && !copyOf, copyOf, state: a.attributes?.state || "OFF",
-    devices: (o.included_entities || []).map((e) => { if (txt(e.name)) ENTNAME[e.entity_id] = txt(e.name); return e.entity_id; }), buttons, slider: sliderIn(o.touch_slider), pages };
+    devices: (o.included_entities || []).map((e) => { if (txt(e.name)) ENTNAME[e.entity_id] = txt(e.name); return e.entity_id; }), buttons, slider: sliderIn(o.touch_slider), pages,
+    uiBg: o.user_interface?.background?.image ? clone(o.user_interface.background) : null };
   SEQ[x.id] = { on: (o.sequences?.on || []).map(stepIn), off: (o.sequences?.off || []).map(stepIn), devices: [...x.devices] };
   ASET[x.id] = { prevent_sleep: !!o.prevent_sleep, ready_check: o.ready_check !== false, error_policy: o.error_policy || "continue_transition", voice: o.voice_assistant?.target?.entity_id || "" };
-  BASE[x.id] = { name: x.name, raw: a, pages: Object.fromEntries((o.user_interface?.pages || []).map((p) => [p.page_id, clone(p)])), order: pages.map((p) => p.id) };
+  BASE[x.id] = { name: x.name, raw: a, uiBg: x.uiBg ? clone(x.uiBg) : null, pages: Object.fromEntries((o.user_interface?.pages || []).map((p) => [p.page_id, clone(p)])), order: pages.map((p) => p.id) };
   if (!x.pages.length) x.pages.push({ id: nid("new_p"), name: "Main", grid: { w: GRIDDEF.w, h: GRIDDEF.h }, items: [], isNew: true });
   return x;
 }
@@ -1364,6 +1380,7 @@ async function loadAll() {
   COPIES = cat.copies || {};
   for (const x of cat.devices || []) addDevice(x);
   DEVICES.sort((a, b) => a.name.localeCompare(b.name));
+  FW = String(cat.os || ""); renderPalette();
   if (/^ucr2/i.test(cat.model)) { model = "ucr2"; modelKnown = true; } else if (/^ucr3/i.test(cat.model)) { model = "ucr3"; modelKnown = true; }
   const gl = cat.screenLayout?.grid;
   if (gl?.default?.width) Object.assign(GRIDDEF, { w: gl.default.width, h: gl.default.height });
@@ -1458,8 +1475,8 @@ function fits(pg, loc, size, ignoreId) {
   return null;
 }
 function itemAt(pg, x, y) { return pg.items.find((it) => x >= it.loc.x && x < it.loc.x + it.size.w && y >= it.loc.y && y < it.loc.y + it.size.h); }
-const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1] };
-const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad" };
+const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4] };
+const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view" };
 
 // ---------------------------------------------------------------------------------------------
 // Drag and drop
@@ -1535,10 +1552,15 @@ function dropOnGrid(t) {
   } else if (DRAG.kind === "new") {
     const it = { id: nid("i"), type: DRAG.type, loc: t.loc, size: t.size };
     if (DRAG.type === "text") it.text = "Button";
-    const need = { sensor: "sensor", select: "select", media_player: "media_player" }[DRAG.type];
+    const need = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview" }[DRAG.type];
+    if (DRAG.type === "webview") {
+      if (t.size.w < 3 || t.size.h < 3) { dropMsg("A web view needs at least 3 × 3 squares: make room, or drop it where 3 × 3 is free.", "err"); return; }
+      const other = act().pages.find((p) => p.items.some((x) => x.type === "webview"));
+      if (other) { dropMsg(`An activity can show one web view: there's already one on page "${other.name}".`, "err"); return; }
+    }
     if (need) {
       it.entity = act().devices.find((d) => DEV[d]?.type === need) || DEVICES.find((d) => d.type === need)?.id || null;
-      if (!it.entity) { dropMsg(`There's no ${need.replace("_", " ")} device on your remote to show.`, "err"); return; }
+      if (!it.entity) { dropMsg(need === "webview" ? "There's no web view on your remote yet: add one in the web configurator (Web views), or add Remote Self-Control's dashboard to the remote." : `There's no ${need.replace("_", " ")} device on your remote to show.`, "err"); return; }
     }
     pg.items.push(it); selId = it.id; log(`${TYPE_NAME[DRAG.type]} added at ${pos(t.loc)}`);
   } else if (DRAG.kind === "move") {
@@ -1600,10 +1622,13 @@ function renderGrid() {
     else if (it.type === "select") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "box" }, el("span", {}, d?.name || d?.options?.[0] || "–"), el("span", {}, "▾"))); }
     else if (it.type === "media_player") node.append(el("span", { class: "art" }), el("span", { class: "meta" }, el("span", { style: "font-weight:600" }, "Now playing"), el("span", { class: "lbl" }, devName(it.entity))));
     else if (it.type === "numpad") node.append(el("span", { class: "keys" }, ..."123456789·0⌫".split("").map((k) => el("span", {}, k))));
-    if (["sensor", "select", "media_player"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
+    else if (it.type === "webview") node.append(el("span", { class: "wv" }, el("span", { style: "font-size:22px" }, "🌐"), el("b", {}, devName(it.entity)), el("span", { class: "lbl" }, it.raw?.webview?.interactive === false ? "tap opens it full screen" : "web page")));
+    else if (!TYPE_NAME[it.type]) node.append(el("span", { class: "lbl" }, it.type));
+    if (["sensor", "select", "media_player", "webview"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
     g.append(node);
   }
   $("#scr-act").textContent = act().name + (act().editable ? "" : " 🔒");
+  paintBg(g.closest(".screen"), pg.bg || act().uiBg);
   const i = act().pages.indexOf(pg);
   $("#dots").replaceChildren(...act().pages.map((_, k) => el("i", { class: k === i ? "on" : "" })));
   renderHw();
@@ -2146,7 +2171,9 @@ function renderPages() {
   $("#pname").value = pg.name;
   $("#gw").value = pg.grid.w; $("#gh").value = pg.grid.h;
   $("#pdel").disabled = a.pages.length < 2 || !a.editable;
-  for (const id of ["#pname", "#gw", "#gh", "#pleft", "#pright"]) $(id).disabled = !a.editable;
+  for (const id of ["#pname", "#gw", "#gh", "#pleft", "#pright", "#pbg"]) $(id).disabled = !a.editable;
+  $("#pbg").classList.toggle("hidden", !CAN_BG());
+  $("#pbg").textContent = pg.bg ? "🖼 Background ✓" : a.uiBg ? "🖼 Background (all pages)" : "🖼 Background…";
 }
 function addPage() {
   const a = act();
@@ -2154,6 +2181,7 @@ function addPage() {
   const pg = { id: nid("new_p"), name: "Page " + (a.pages.length + 1), grid: { w: GRIDDEF.w, h: GRIDDEF.h }, items: [], isNew: true };
   a.pages.push(pg); pageId = pg.id; selId = null; log(`Page "${pg.name}" added to ${a.name}`); renderAll();
 }
+$("#pbg").addEventListener("click", () => openBackground());
 $("#pname").addEventListener("input", (e) => { page().name = e.target.value; renderPages(); renderGrid(); dirty(); });
 for (const [id, k] of [["#gw", "w"], ["#gh", "h"]]) $(id).addEventListener("change", (e) => {
   const pg = page(), v = Math.max(1, Math.min(k === "w" ? GRIDMAX.w : GRIDMAX.h, Number(e.target.value) || 1));
@@ -2183,6 +2211,11 @@ function restoreNewActButton() {
   const x = el("button", { class: "btn small danger", type: "button", title: "Delete this activity from the remote", disabled: !a?.editable }, "Delete");
   x.addEventListener("click", () => deleteAct(x));
   $("#newact-box").replaceChildren(r, d, b, x);
+// ---- a small dialog (page background)
+const tpOpen = (title, ...kids) => { $("#tp").replaceChildren(el("div", { class: "tprow", style: "justify-content:space-between" }, el("h2", { id: "tp-title" }, title), el("button", { class: "btn small", type: "button", "aria-label": "Close", on: { click: tpClose } }, "✕")), ...kids); $("#tp-bg").classList.remove("hidden"); };
+const tpClose = () => $("#tp-bg").classList.add("hidden");
+$("#tp-bg").addEventListener("click", (e) => { if (e.target.id === "tp-bg") tpClose(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#tp-bg").classList.contains("hidden")) tpClose(); });
 }
 function renameActForm() {
   const a = act(), box = $("#newact-box");
@@ -2441,20 +2474,25 @@ function renderInspector() {
   if (!it) { box.replaceChildren(el("h2", {}, "Selected item"), el("p", { class: "hint" }, act().editable ? "Click an item on the screen, a physical key or the touch slider to edit it. Tip: click a picture, then a spot on the screen, to place it without dragging." : lockText(act()))); return; }
   if (!act().editable) { box.replaceChildren(el("h2", {}, TYPE_NAME[it.type]), el("p", { class: "warn" }, lockText(act()))); return; }
   const f = (label, ctl) => el("label", { class: "f" }, label, ctl);
-  const kids = [el("div", { class: "row", style: "align-items:center" }, it.type === "icon" ? picThumb(picOf(it.icon), 40) : el("span", { class: "thumb", style: "width:40px;height:40px;background:#1c1c20;font-size:12px" }, it.type === "text" ? "Aa" : it.type === "sensor" ? "°" : it.type === "select" ? "▾" : it.type === "numpad" ? "123" : "▶"),
+  const kids = [el("div", { class: "row", style: "align-items:center" }, it.type === "icon" ? picThumb(picOf(it.icon), 40) : el("span", { class: "thumb", style: "width:40px;height:40px;background:#1c1c20;font-size:12px" }, it.type === "text" ? "Aa" : it.type === "sensor" ? "°" : it.type === "select" ? "▾" : it.type === "numpad" ? "123" : it.type === "webview" ? "🌐" : "▶"),
     el("div", {}, el("h3", {}, TYPE_NAME[it.type]), el("span", { class: "hint" }, `${pos(it.loc)} · ${it.size.w} × ${it.size.h}`)))];
   const row = el("div", { class: "row" });
   if (it.type === "icon") row.append(f("Picture", el("span", { class: "hint", style: "padding:7px 0" }, (picOf(it.icon)?.short || "?") + " — drop another picture on the button to change it")));
   if (["text", "sensor", "select"].includes(it.type)) row.append(f(it.type === "text" ? "Text" : "Label (optional)", el("input", { type: "text", maxlength: "50", value: it.text || "", on: { input: (e) => { it.text = e.target.value; renderGrid(); dirty(); } } })));
   if (["icon", "text"].includes(it.type)) row.append(el("div", { class: "fdiv", style: "flex:1 1 100%" }, el("span", { class: "flab" }, "What it does"), cmdPicker("item-" + it.id, cmdOptions(), it.cmd, (v) => { it.cmd = v || null; log(`Command of the ${TYPE_NAME[it.type].toLowerCase()} at ${pos(it.loc)} set`); renderAll(); needsSetup(v); })));
-  const ent = { sensor: "sensor", select: "select", media_player: "media_player" }[it.type];
+  const ent = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview" }[it.type];
+  if (it.type === "webview") {
+    const raw = it.raw = it.raw || {}; raw.webview = raw.webview || {};
+    row.append(f("Touch", sel([["1", "Use the page here (taps go to the page)"], ["0", "Only show it (a tap opens it full screen)"]], raw.webview.interactive === false ? "0" : "1", (v) => { raw.webview.interactive = v === "1"; renderAll(); dirty(); }, "Touch")),
+      f("Zoom %", el("input", { type: "number", min: "25", max: "400", step: "5", placeholder: "the web view's own", value: raw.webview.zoom || "", "aria-label": "Zoom", on: { change: (e) => { const v = Number(e.target.value); if (v >= 25 && v <= 400) raw.webview.zoom = Math.round(v); else delete raw.webview.zoom; dirty(); } } })));
+  }
   if (ent) row.append(f("Device", sel([...(DEV[it.entity] ? [] : [[it.entity || "", (it.entity || "?") + " (not on the remote)"]]), ...DEVICES.filter((d) => d.type === ent).map((d) => [d.id, d.name])], it.entity, (v) => { it.entity = v; log(`${TYPE_NAME[it.type]} now shows ${devName(v)}`); renderAll(); }, "Device")));
   kids.push(row);
   const size = el("div", { class: "row" });
-  const wIn = el("input", { type: "number", min: "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });
+  const wIn = el("input", { type: "number", min: it.type === "webview" ? "3" : "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });
   const hIn = el("input", { type: "number", min: "1", max: String(pg.grid.h), value: it.size.h, "aria-label": "Height" });
   const smsg = el("span", { class: "status" });
-  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
+  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = it.type === "webview" && (ns.w < 3 || ns.h < 3) ? "a web view is at least 3 × 3" : fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
   wIn.addEventListener("change", apply); hIn.addEventListener("change", apply);
   size.append(f("Width", wIn), f("Height", hIn), smsg);
   kids.push(size);
@@ -2469,8 +2507,8 @@ function removeItem(id) { const pg = page(), it = pg.items.find((x) => x.id === 
 // Palette and pictures
 // ---------------------------------------------------------------------------------------------
 function renderPalette() {
-  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123" };
-  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).map((t) => el("div", { class: "pal", draggable: "true", title: `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
+  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123", webview: "🌐" };
+  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).filter((t) => t !== "webview" || CAN_WEB()).map((t) => el("div", { class: "pal", draggable: "true", title: `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
     on: { dragstart: (e) => startDrag(e, { kind: "new", type: t }), dragend: endDrag } }, el("span", { class: "ic" }, icons[t]), TYPE_NAME[t], el("span", { class: "hint", style: "font-size:11px" }, DEFAULT_SIZE[t].join(" × ")))));
 }
 function usedPics() {
@@ -2676,12 +2714,68 @@ function localAsPic(x) {
   if (!PIC[id]) { const p = { id, short: x.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 18), mono: "", bg: "#374151", src: x.url, local: true, file: x.file, name: x.name }; PICS.unshift(p); PIC[p.id] = p; }
   return PIC[id];
 }
+// ---- page backgrounds (Remote firmware 2.14+): a full-screen picture behind a page, or the default of all pages ----
+const BG_SCALE = { fill: "cover", fit: "contain", none: "auto" }, BG_ALIGN = { top: "top", center: "center", bottom: "bottom" };
+/** what the remote stores: image, scale, align, dim (null = no background) */
+const bgOut = (b) => (b && b.image ? { image: b.image, scale: BG_SCALE[b.scale] ? b.scale : "fill", align: BG_ALIGN[b.align] ? b.align : "center", dim: Math.max(0, Math.min(80, Math.round(Number(b.dim ?? 40)))) } : null);
+const bgUrl = (image) => { const id = String(image || "").replace(/^custom:/, ""); return id ? imgUrl("BackgroundImage", id) : ""; };
+/** draws a background (or none) on the editor's screen */
+function paintBg(node, b) {
+  if (!node) return;
+  const o = bgOut(b);
+  node.style.backgroundImage = o ? `linear-gradient(rgba(0,0,0,${o.dim / 100}),rgba(0,0,0,${o.dim / 100})),url("${bgUrl(o.image)}")` : "";
+  node.style.backgroundSize = o ? `100% 100%,${BG_SCALE[o.scale]}` : "";
+  node.style.backgroundPosition = o ? `center,center ${BG_ALIGN[o.align]}` : "";
+  node.style.backgroundRepeat = o ? "no-repeat" : "";
+}
+function openBackground() {
+  const a = act(), pg = page();
+  if (!a.editable) return;
+  let scope = pg.bg || !a.uiBg ? "page" : "all";
+  let cur = clone(bgOut(scope === "page" ? pg.bg : a.uiBg) || { image: "", scale: "fill", align: "center", dim: 40 });
+  const full = model === "ucr2" ? [480, 854] : [480, 800];
+  const st = el("p", { class: "status" });
+  const prev = el("div", { class: "bgprev", "aria-label": "Preview" });
+  const body = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const draw = () => {
+    paintBg(prev, cur.image ? cur : null);
+    prev.textContent = cur.image ? "" : "no picture";
+    const tiles = el("div", { class: "bgtiles" },
+      el("button", { type: "button", class: "bgtile none" + (!cur.image ? " on" : ""), on: { click: () => { cur.image = ""; draw(); } } }, "None"),
+      ...BGS.map((b) => el("button", { type: "button", class: "bgtile" + (cur.image === b.id ? " on" : ""), title: b.name, style: `background-image:${b.css}`, "aria-label": b.name, on: { click: () => { cur.image = b.id; draw(); } } })),
+      (() => { const inp = el("input", { type: "file", accept: "image/*", class: "hidden" }); const btn = el("button", { type: "button", class: "bgtile none", on: { click: () => inp.click() } }, "＋ From computer…");
+        inp.addEventListener("change", async () => {
+          const file = inp.files?.[0]; if (!file) return;
+          st.className = "status"; st.textContent = `Making it ${full.join(" × ")} and uploading…`;
+          try { const { name, data } = await pictureFor(file, "BackgroundImage", full); const id = await upload("BackgroundImage", name, data);
+            const nb = { id: "custom:" + id, file: id, name: id, css: `url("${imgUrl("BackgroundImage", id)}")` }; if (!BGS.some((x) => x.id === nb.id)) BGS.push(nb); cur.image = nb.id; st.textContent = `Uploaded ${id}.`; draw(); }
+          catch (e) { st.className = "status err"; st.textContent = `Couldn't use that picture: ${e.message}`; }
+        }); return el("span", {}, btn, inp); })());
+    body.replaceChildren(
+      el("p", { class: "hint", style: "margin:0" }, `A full-screen picture behind the buttons of a page. Pictures from your computer are made ${full.join(" × ")} (this remote's screen). Up to 100 background pictures fit on the remote.`),
+      el("div", { class: "tprow" }, el("b", {}, "For"), ...[["page", `This page (${pg.name || "page"})`], ["all", `Every page of ${a.name} without its own`]].map(([v, l]) => el("label", {}, el("input", { type: "radio", name: "bgscope", checked: scope === v, on: { change: () => { scope = v; cur = clone(bgOut(v === "page" ? pg.bg : a.uiBg) || { ...cur, image: cur.image }); draw(); } } }), " ", l))),
+      el("div", { class: "bgwrap" }, prev, el("div", { style: "display:flex;flex-direction:column;gap:8px;flex:1;min-width:0" }, tiles,
+        el("div", { class: "tprow" }, el("label", {}, "Fit ", sel([["fill", "Fill the screen (cut off the rest)"], ["fit", "Show all of it (black bars)"], ["none", "Original size"]], cur.scale, (v) => { cur.scale = v; draw(); }, "Fit")),
+          el("label", {}, "Keep ", sel([["top", "the top"], ["center", "the middle"], ["bottom", "the bottom"]], cur.align, (v) => { cur.align = v; draw(); }, "Align"))),
+        el("label", {}, "Darken ", el("input", { type: "range", min: "0", max: "80", step: "5", value: String(cur.dim), "aria-label": "Darken", on: { input: (e) => { cur.dim = Number(e.target.value); draw(); } } }), ` ${cur.dim} % (keeps the buttons readable)`))),
+      st,
+      el("div", { class: "tprow" }, el("button", { class: "btn primary", type: "button", on: { click: () => {
+        const v = cur.image ? bgOut(cur) : null;
+        if (scope === "page") pg.bg = v; else a.uiBg = v;
+        log(v ? `Background of ${scope === "page" ? `page "${pg.name}"` : `all of ${a.name}'s pages`} set to ${v.image.replace(/^custom:/, "")}` : `Background of ${scope === "page" ? `page "${pg.name}"` : `${a.name}'s pages`} removed`);
+        tpClose(); renderAll(); dirty();
+      } } }, "Use it"), el("button", { class: "btn", type: "button", on: { click: tpClose } }, "Cancel")));
+  };
+  draw();
+  tpOpen("Page background", body);
+}
 /** The name a picture gets on the remote (letters, digits, . _ -; always .png). */
 const remoteName = (n) => String(n).replace(/\.[a-z0-9]+$/i, "").replace(/[^A-Za-z0-9_.\-]+/g, "_").slice(0, 100) + ".png";
-/** A picture made ready for the remote: Icon / TvChannelIcon 90 × 90 PNG up to 32 KB, background 275 × 480 up to 1 MB. */
-async function pictureFor(file, type) {
+/** A picture made ready for the remote: Icon / TvChannelIcon 90 × 90 PNG up to 32 KB; BackgroundImage up to 1 MB,
+ *  480 × 275 for a home group's header (the default) or full screen: 480 × 800 (Remote 3) / 480 × 854 (Remote Two). */
+async function pictureFor(file, type, size = null) {
   const big = type === "BackgroundImage";
-  const W = big ? 275 : 90, H = big ? 480 : 90, max = big ? 1024 * 1024 : 32 * 1024;
+  const [W, H] = big ? size || [480, 275] : [90, 90], max = big ? 1024 * 1024 : 32 * 1024;
   const name = remoteName(file.name).replace(/\.png$/, big ? ".jpg" : ".png");
   const bmp = await createImageBitmap(file);
   const c = document.createElement("canvas"); c.width = W; c.height = H;
@@ -2832,7 +2926,7 @@ function changedPages() {
     const old = SAVED.activities.find((x) => x.id === a.id);
     if (!old) continue;
     const strip = (pgs) => JSON.stringify(pgs.map((p) => ({ ...p })));
-    const pages = strip(a.pages) !== strip(old.pages);
+    const pages = strip(a.pages) !== strip(old.pages) || JSON.stringify(a.uiBg || null) !== JSON.stringify(old.uiBg || null);
     const keys = a.name !== old.name || sameSet(a.devices, old.devices) === false || JSON.stringify(a.buttons) !== JSON.stringify(old.buttons) || a.slider !== old.slider || JSON.stringify(SEQ[a.id] || null) !== JSON.stringify(SEQSAVED[a.id] || SEQ[a.id] || null) || JSON.stringify(ASET[a.id] || null) !== JSON.stringify(ASETSAVED[a.id] || ASET[a.id] || null);
     if (pages || keys) out.push({ a, what: pages ? "pages" : "keys", pages, keys });
   }
@@ -2931,7 +3025,7 @@ function mergeItems(base, mine, theirs, notes, pageName) {
 }
 /** Widgets (sensor, select, media widget) whose device isn't on the remote any more: the remote refuses a page
  *  that has one ("Invalid sensor configuration"), so they're left out, with a note. */
-const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id };
+const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id, webview: (o) => o.webview?.webview_id };
 const goneDevice = (id) => !id || !DEV[id] || DEV[id].type === "?";
 function dropStale(items, notes, pageName) {
   return items.filter((o) => {
@@ -2950,6 +3044,9 @@ async function savePages(a) {
     const body = { name: pg.name || "", grid: { width: pg.grid.w, height: pg.grid.h } };
     const mine = pg.items.map(itemOut);
     const b = base.pages[pg.id], t = theirs[pg.id];
+    // a page background (firmware 2.14+): only sent when it changed, so older firmware never sees the field
+    const bgWas = b?.background?.image ? b.background : null;
+    if (JSON.stringify(bgOut(pg.bg)) !== JSON.stringify(bgOut(bgWas)) && (pg.bg || bgWas)) body.background = bgOut(pg.bg);
     if (pg.isNew || !b || !t) {
       if (!pg.isNew && b) notes.push(`page "${pg.name}" was deleted on the remote meanwhile: made again`);
       const r = await api("POST", `/activities/${enc(a.id)}/ui/pages`, { ...body, items: dropStale(mine, notes, pg.name) });
@@ -2957,7 +3054,7 @@ async function savePages(a) {
       continue;
     }
     order.push(pg.id);
-    const unchanged = JSON.stringify(mine) === JSON.stringify((b.items || []).map((it) => itemOut(itemIn(it)))) && body.name === (b.name || "") && body.grid.width === b.grid?.width && body.grid.height === b.grid?.height;
+    const unchanged = !("background" in body) && JSON.stringify(mine) === JSON.stringify((b.items || []).map((it) => itemOut(itemIn(it)))) && body.name === (b.name || "") && body.grid.width === b.grid?.width && body.grid.height === b.grid?.height;
     if (unchanged) continue;
     const items = dropStale(mergeItems(b.items || [], mine, t.items || [], notes, pg.name), notes, pg.name);
     await api("PATCH", `/activities/${enc(a.id)}/ui/pages/${enc(pg.id)}`, { ...body, items });
@@ -2966,6 +3063,7 @@ async function savePages(a) {
   const now = ((await api("GET", `/activities/${enc(a.id)}/ui/pages`)) || []).map((p) => p.page_id);
   const want = [...order.filter((x) => now.includes(x)), ...now.filter((x) => !order.includes(x))];
   if (want.length > 1 && want.join() !== now.join()) await api("PATCH", `/activities/${enc(a.id)}/ui/pages`, { page_order: want });
+  if (JSON.stringify(bgOut(a.uiBg)) !== JSON.stringify(bgOut(base.uiBg))) await api("PATCH", `/activities/${enc(a.id)}/ui`, { background: bgOut(a.uiBg) });
   return notes;
 }
 async function saveGroups() {

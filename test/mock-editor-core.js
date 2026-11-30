@@ -107,7 +107,7 @@ const included = (ids) => ids.map((entity_id) => { const e = entityList().find((
 function fullActivity(id) {
   const a = S.activities[id];
   return { entity_id: id, entity_type: "activity", name: a.name, attributes: { state: a.state },
-    options: { editable: a.editable !== false, ...clone(a.options), included_entities: included(a.entity_ids), sequences: clone(a.sequences), button_mapping: clone(a.buttons), user_interface: { pages: clone(a.pages) },
+    options: { editable: a.editable !== false, ...clone(a.options), included_entities: included(a.entity_ids), sequences: clone(a.sequences), button_mapping: clone(a.buttons), user_interface: { pages: clone(a.pages), ...(a.uiBg ? { background: clone(a.uiBg) } : {}) },
       ...(Object.entries(S.groups).find(([, g]) => g.activity_ids.includes(id)) ? { activity_group: { group_id: Object.entries(S.groups).find(([, g]) => g.activity_ids.includes(id))[0] } } : {}) } };
 }
 function page(list, q) { const limit = Number(q.get("limit") || 100), p = Number(q.get("page") || 1); return list.slice((p - 1) * limit, p * limit); }
@@ -129,6 +129,7 @@ export function startMockEditorCore(port = 0) {
       if (u.pathname === "/configurator/assets/css/index-AbC123.css") { res.writeHead(200, { "Content-Type": "text/css" }); return res.end('@font-face{font-family:Poppins;font-weight:400;src:url(/configurator/fonts/poppins/p.woff2) format("woff2")}@font-face{font-family:"Font Awesome 6 Free";font-weight:900;src:url(/configurator/fonts/fontawesome6/fa-solid-900.woff2) format("woff2")}@font-face{font-family:"Font Awesome 6 Pro";font-style:normal;font-weight:300;font-display:block;src:url(/configurator/fonts/fontawesome6/fa-light-300.woff2) format("woff2"),url(/configurator/fonts/fontawesome6/fa-light-300.ttf) format("truetype")}.fa-light,.fat{font-family:"Font Awesome 6 Pro"}.fa-house,.fa-home{--fa: "\\e900";--fa--fa: "\\e900\\e900"}.fa-tv,.fa-television{--fa:"\ue901"}.fa-lightbulb{--fa: "\\e902"}.fa-play{--fa: "\\e903"}.fa-hdmi{--fa: "\\e904"}body{font-family:Poppins}'.replace("\ue901", "\ue901")); }
       if (u.pathname === "/configurator/assets/js/index-Xy12.js") { res.writeHead(200, { "Content-Type": "text/javascript" }); return res.end('const a=1,WD={filter:"filter","light-on":"lightbulb",light:"lightbulb"},zD={filter:"filter","down-arrow-alt":"arrow-down","light-on":"lightbulb-on",light:"lightbulb","hdmi-1":"hdmi"};export{a};'); }
       if (u.pathname === "/configurator/fonts/fontawesome6/fa-light-300.woff2") { res.writeHead(200, { "Content-Type": "font/woff2" }); return res.end(process.env.MOCK_ICON_FONT ? fs.readFileSync(process.env.MOCK_ICON_FONT) : Buffer.from("wOF2-fake-icon-font")); }
+      if (p === "/pub/version") return send(200, { os: S.os || "2.12.1", core: "0.0.0" }); // public, like the real remote
       if (!req.headers.authorization) return send(401, { message: "no auth" });
       if (/^Basic /.test(req.headers.authorization)) { const pin = Buffer.from(req.headers.authorization.slice(6), "base64").toString().split(":")[1]; if (pin !== "1234") return send(401, { message: "bad pin" }); }
       if (M !== "GET") calls.push({ m: M, p: p + (u.search || ""), b: body ?? (raw.length ? `<${raw.length} bytes>` : undefined) });
@@ -182,9 +183,10 @@ export function startMockEditorCore(port = 0) {
               return send(200, fullActivity(id));
             }
           }
+          if (rest === "/ui" && M === "PATCH") { if (!(S.os >= "2.14")) return send(404, { message: "nf" }); if (body.background?.image) a.uiBg = body.background; else delete a.uiBg; return send(200, { background: a.uiBg }); }
           if (rest === "/ui/pages") {
             if (M === "GET") return send(200, clone(a.pages));
-            if (M === "POST") { const pg = { page_id: "pn" + S.seq++, name: body.name, grid: body.grid || { width: 4, height: 6 }, items: body.items || [] }; a.pages.push(pg); return send(201, pg); }
+            if (M === "POST") { if (body.background !== undefined && !(S.os >= "2.14")) return send(400, { message: "unknown field background" }); const pg = { page_id: "pn" + S.seq++, name: body.name, grid: body.grid || { width: 4, height: 6 }, items: body.items || [], ...(body.background?.image ? { background: body.background } : {}) }; a.pages.push(pg); return send(201, pg); }
             if (M === "PATCH") { const ord = body.page_order; if (!Array.isArray(ord) || ord.length !== a.pages.length) return send(400, { message: "page_order must list every page" }); a.pages = ord.map((x) => a.pages.find((pg) => pg.page_id === x)); return send(200, a.pages); }
           }
           if ((m = /^\/ui\/pages\/([^/]+)$/.exec(rest))) {
@@ -195,6 +197,8 @@ export function startMockEditorCore(port = 0) {
             if (M === "PATCH") {
               // like the real remote: a sensor widget of a device that isn't there is refused
               if ((body.items || []).some((it) => it.type === "sensor" && !S.entities.some((e) => e.entity_id === it.sensor?.sensor_id))) return send(400, { code: "BAD_REQUEST", message: "Invalid sensor configuration" });
+              if (body.background !== undefined && !(S.os >= "2.14")) return send(400, { message: "unknown field background" });
+              if (body.background !== undefined) { if (body.background?.image) a.pages[i].background = body.background; else delete a.pages[i].background; }
               Object.assign(a.pages[i], body.name !== undefined ? { name: body.name } : {}, body.grid ? { grid: body.grid } : {}, body.items ? { items: body.items } : {}); return send(200, a.pages[i]);
             }
           }

@@ -11,7 +11,7 @@ import * as uc from "@unfoldedcircle/integration-api";
 import { CoreClient, CoreError } from "./core.js";
 import { SmartEngine, validateRules, vCond, vActions } from "./smart.js";
 import { Triggers, validateTriggers, TRIGGER_LIMITS } from "./triggers.js";
-import { startWebServer, builderUrls, lanAddresses } from "./web.js";
+import { startWebServer, builderUrls, lanAddresses, panelToken, fwAtLeast } from "./web.js";
 import { checkBackup } from "./backup.js";
 import { listActivities, addTile, PAGE_NAME } from "./tile.js";
 import { ReturnTracker, activityGroups } from "./returnbtn.js";
@@ -63,6 +63,7 @@ function saveConfig(c) {
 
 let config = null; // { address, apiKey }
 let core = null; // CoreClient
+let webviewEntity = null, webviewFw = ""; // Remote Self-Control's web view (firmware 2.14+), see checkWebview
 let cache = null; // last GET /cfg result
 let pollTimer = null;
 let returnTimer = null;
@@ -690,7 +691,43 @@ function registerEntities() {
   for (const e of Object.values(controlEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
+  if (webviewEntity) api.addAvailableEntity(webviewEntity);
   syncConfiguredEntities();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Remote Self-Control's web view (Remote firmware 2.14+): a page made for the remote's screen, served by
+// this hub (/remote/, web/remote.html): Smart Controls to tap, triggers to switch on and off, the time and the
+// battery. Offered only when the remote can show web views: an older remote rejects the whole entity list if
+// it contains a web view. Its "Open" command is run by the remote's own screen, so a Smart Control, trigger or
+// key can bring the page up on top of whatever is showing.
+// ---------------------------------------------------------------------------------------------
+const WEBVIEW_ID = "webview_panel";
+function makeWebview() {
+  const base = publicBase();
+  if (!base) return null;
+  return new uc.Entity(WEBVIEW_ID, { en: "Remote Self-Control" }, "webview", {
+    attributes: { state: "ON" },
+    options: {
+      url: `${base}/remote/`,
+      auth: { type: "bearer", token: panelToken(api.getConfigDirPath()) },
+      background_color: "#000000",
+      device_api: true,
+      reload_interval: 0
+    }
+  });
+}
+/** Offers the web view once the remote says it can show one (firmware 2.14+); takes it away on older firmware. */
+async function checkWebview() {
+  if (!core) return;
+  let os = "";
+  try { os = String((await core.get("/pub/version"))?.os || ""); } catch { return; }
+  const can = fwAtLeast(os, "2.14.0") && process.env.UC_SELF_NO_WEBVIEW !== "1";
+  if (can === !!webviewEntity && os === webviewFw) return;
+  webviewFw = os;
+  webviewEntity = can ? makeWebview() : null;
+  log(can ? (webviewEntity ? `web view offered (firmware ${os}): ${webviewEntity.options.url}` : "web view: no address for this hub (set UC_SELF_PUBLIC_URL)") : `firmware ${os}: no web view`);
+  registerEntities();
 }
 
 /**
@@ -1576,6 +1613,7 @@ api.on(uc.Events.Connect, async () => {
     await api.setDeviceState(uc.DeviceStates.Disconnected);
     return;
   }
+  checkWebview().catch((e) => warn("web view:", e.message));
   startPolling();
 });
 
@@ -1732,6 +1770,7 @@ const webServer = startWebServer({
   port: BUILDER_PORT,
   pagePath: path.join(HERE, "web", "builder.html"),
   editorPath: path.join(HERE, "web", "editor.html"),
+  remotePagePath: path.join(HERE, "web", "remote.html"),
   dataDir: api.getConfigDirPath(),
   onScreen: () => onScreen(),
   androidApi,
@@ -1934,6 +1973,7 @@ if (config?.apiKey) {
   core.live = eventsLive;
   log("loaded configuration for", config.address);
   refresh().then(() => controls.recover()).catch((e) => warn("control:", e.message));
+  checkWebview().catch((e) => warn("web view:", e.message));
 } else {
   log("not configured yet: run the integration setup");
 }

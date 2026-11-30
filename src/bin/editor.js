@@ -54,7 +54,7 @@ export function servePage(req, res, file, extraHeaders = {}) {
 const ALL = ["GET", "POST", "PATCH", "PUT", "DELETE"];
 const ID = "[^/?#]+";
 export const ALLOW = [
-  [new RegExp(`^/activities(/${ID}(/buttons(/[A-Z0-9_]{1,20}(/(short_press|long_press))?)?|/ui/pages(/${ID})?|/readiness)?)?$`), ALL],
+  [new RegExp(`^/activities(/${ID}(/buttons(/[A-Z0-9_]{1,20}(/(short_press|long_press))?)?|/ui|/ui/pages(/${ID})?|/readiness)?)?$`), ALL],
   [new RegExp(`^/activity_groups(/${ID})?$`), ALL],
   [new RegExp(`^/macros(/${ID}(/readiness)?)?$`), ALL],
   [new RegExp(`^/profiles(/${ID}(/(pages|groups)(/${ID})?)?)?$`), ALL],

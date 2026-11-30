@@ -85,6 +85,23 @@ export function builderUrls(port) {
 }
 
 /** Turns the remote's entity list + command metadata into what the builder needs. */
+/** firmware version a.b.c at least `want` ("2.14.0") */
+export function fwAtLeast(have, want) {
+  const a = String(have || "").split(/[.-]/).map(Number), b = String(want).split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
+/**
+ * The key the Remote's web view sends to this hub's own pages (/remote/…, Remote Self-Control's web view): made once,
+ * kept in the data folder (readable only by this integration). Never shown in the builder or written to a backup.
+ */
+export function panelToken(dataDir) {
+  const file = dataDir ? path.join(dataDir, "remote-panel.json") : null;
+  try { const t = file && readJsonFile(file)?.token; if (/^[a-f0-9]{48}$/.test(t || "")) return t; } catch {}
+  const token = crypto.randomBytes(24).toString("hex");
+  if (file) { try { writeText(file, JSON.stringify({ token })); fs.chmodSync(file, 0o600); } catch {} }
+  return token;
+}
 export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   const byType = {};
   for (const c of commandDefs || []) {
@@ -103,6 +120,8 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
     const attrs = e.attributes || {};
     const features = e.features || [];
     let defs = byType[type] || [];
+    // web views (firmware 2.14+): run by the remote's own screen; listed in case the remote's command list doesn't have them
+    if (type === "webview" && !defs.length) defs = [{ id: "webview.open", cmd_id: "open", name: { en: "Open (full screen)" } }, { id: "webview.reload", cmd_id: "reload", name: { en: "Reload" } }];
     if (type === "media_player") {
       const allowed = new Set(features.flatMap((f) => MP_FEATURES[f] || []));
       defs = defs.filter((d) => allowed.has(d.cmd_id));
@@ -137,7 +156,7 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   return { devices, activities, own };
 }
 
-export function startWebServer({ androidApi, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
+export function startWebServer({ androidApi, remotePagePath = null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
   /** Everything set up here as one backup; withPictures = include the custom pictures (base64). */
   async function buildBackup(withPictures) {
     const core = getCore();
@@ -280,10 +299,10 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
     "GET /api/editor/catalog": async (req, res) => {
       const core = getCore();
       if (!core) return send(res, 503, { error: "The integration isn't set up yet. Run its setup in the web configurator first." });
-      const [entities, commands, system, layout, screen] = await Promise.all([fetchAll(core, "/entities"), core.get("/cfg/entity/commands"),
-        core.get("/system").catch(() => null), core.get("/cfg/device/button_layout").catch(() => null), core.get("/cfg/device/screen_layout").catch(() => null)]);
+      const [entities, commands, system, layout, screen, ver] = await Promise.all([fetchAll(core, "/entities"), core.get("/cfg/entity/commands"),
+        core.get("/system").catch(() => null), core.get("/cfg/device/button_layout").catch(() => null), core.get("/cfg/device/screen_layout").catch(() => null), core.get("/pub/version").catch(() => null)]);
       const cat = buildCatalog(entities, commands, null);
-      send(res, 200, { devices: cat.devices, model: String(system?.model_number || ""), buttonLayout: layout, screenLayout: screen, own: "self_control", version, copies: launchersApi ? launchersApi.copies() : {} });
+      send(res, 200, { devices: cat.devices, model: String(system?.model_number || ""), os: String(ver?.os || ""), buttonLayout: layout, screenLayout: screen, own: "self_control", version, copies: launchersApi ? launchersApi.copies() : {} });
     },
     "GET /api/rules": async (req, res) => {
       const r = loadRulesText();
@@ -626,6 +645,37 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
       }
     }
   };
+  // ---- the page Remote Self-Control's web view shows on the remote ----
+  const actNames = new Map();
+  async function remoteRoute(req, res, url) {
+    if (req.method === "GET" && url === "/remote/") return servePage(req, res, remotePagePath, { "Cache-Control": "no-cache" });
+    if (req.method === "GET" && url === "/remote/api/state") {
+      const core = getCore(), id = onScreen();
+      let activity = null;
+      if (id && core) {
+        if (!actNames.has(id)) { try { const a = await core.get(`/activities/${encodeURIComponent(id)}`); actNames.set(id, nameOf(a?.name) || id); } catch { actNames.set(id, null); } }
+        activity = actNames.get(id);
+      }
+      const sm = smart?.() || null, tg = triggersApi ? triggersApi.get() : { triggers: [] };
+      return send(res, 200, { activity, smart: (sm?.buttons || []).map((b) => ({ id: b.id, name: b.name || b.id })), triggers: (tg.triggers || []).map((t) => ({ id: t.id, name: t.name || t.id, on: !!t.on })) });
+    }
+    if (req.method === "POST" && url === "/remote/api/run") {
+      const b = await readJson(req);
+      if (!getCore()) return send(res, 503, { error: "not connected to the remote" });
+      return send(res, 200, { summary: await smart().run(String(b.id || "")) });
+    }
+    if (req.method === "POST" && url === "/remote/api/trigger") {
+      if (!triggersApi) return send(res, 404, { error: "no triggers" });
+      const b = await readJson(req), list = JSON.parse(JSON.stringify(triggersApi.config() || [])), t = list.find((x) => x.id === String(b.id || ""));
+      if (!t) return send(res, 404, { error: "no such trigger" });
+      t.on = !!b.on;
+      const v = triggersApi.validate({ triggers: list });
+      if (v.errors.length) return send(res, 422, { error: v.errors[0] });
+      triggersApi.save(v.triggers);
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 404, { error: "not found" });
+  }
   if (editorPath) Object.assign(routes, editorRoutes({ getCore, onScreen, dataDir, editorPath, send, readJson, log, warn }));
   const PUBLIC = new Set(["GET /", "GET /api/session", "POST /api/login", "POST /api/logout"]);
 
@@ -640,6 +690,15 @@ export function startWebServer({ androidApi, port, pagePath, getCore, makePinCli
         res.writeHead(200, { "Content-Type": img.type || "image/png", "Cache-Control": "public, max-age=3600" });
         return res.end(img.body);
       } catch { res.writeHead(502); return res.end(); }
+    }
+    // Remote Self-Control's web view (Remote firmware 2.14+): the page and its few calls, with the web view's key
+    if (/^\/remote\//.test(url) && remotePagePath) {
+      const tok = /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1] || "";
+      const want = panelToken(dataDir);
+      const okKey = tok.length === want.length && crypto.timingSafeEqual(Buffer.from(tok), Buffer.from(want));
+      if (!okKey && !loggedIn(req)) return send(res, 401, { error: "This page is for Remote Self-Control's web view on the remote (or log in to the builder first)." });
+      try { return await remoteRoute(req, res, url); }
+      catch (e) { warn("remote page request failed:", url, e.message); if (!res.headersSent) send(res, 400, { error: e.message }); return; }
     }
     const key = `${req.method} ${url === "/index.html" ? "/" : url}`;
     const handler = routes[key];

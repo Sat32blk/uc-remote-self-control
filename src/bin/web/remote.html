@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Self-Control</title>
+<style>
+/* Made for the Remote's own web view (480 × 800, portrait, touch; D-pad = arrow keys, OK = Enter). Kept light: no libraries. */
+:root{--bg:#000;--card:#16181d;--line:#2a2e36;--ink:#f2f4f7;--mute:#9aa1ad;--on:#2f9e44;--accent:#f08c00}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+main{padding:14px 14px 28px;max-width:480px;margin:0 auto}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:4px}
+header b{font-size:15px;color:var(--mute);font-weight:600}
+#clock{font-size:26px;font-weight:700}
+#now{color:var(--mute);font-size:14px;margin:0 0 14px;display:flex;justify-content:space-between;gap:8px}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:18px 0 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tap{display:flex;align-items:center;justify-content:center;text-align:center;min-height:72px;padding:10px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600;font-size:17px;cursor:pointer}
+.tap:focus{outline:none;border-color:var(--accent)}
+.tap:active{transform:scale(.98)}
+.tap.busy{opacity:.6}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px;padding:8px 14px;margin-bottom:8px;border-radius:14px;border:2px solid var(--line);background:var(--card);width:100%;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.row:focus{outline:none;border-color:var(--accent)}
+.row small{display:block;color:var(--mute);font-size:13px;font-weight:400}
+.sw{flex:none;width:58px;height:32px;border-radius:99px;background:#3a3f48;position:relative;transition:background .15s}
+.sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
+.row[aria-checked=true] .sw{background:var(--on)}.row[aria-checked=true] .sw::after{left:30px}
+.empty{color:var(--mute);font-size:14px;padding:6px 2px}
+#toast{position:fixed;left:12px;right:12px;bottom:14px;padding:12px 14px;border-radius:12px;background:#24282f;color:#fff;font-size:15px;display:none}
+#toast.on{display:block}
+</style>
+</head>
+<body>
+<main>
+  <header><b>Remote Self-Control</b><span id="clock">–:–</span></header>
+  <p id="now"><span id="act">…</span><span id="bat"></span></p>
+  <h2>Smart Controls</h2>
+  <div class="grid" id="smart"><p class="empty">Loading…</p></div>
+  <h2>Triggers</h2>
+  <div id="trig"></div>
+</main>
+<div id="toast" role="status"></div>
+<script>
+// The bearer token the Remote's web view sends with every request to this hub authorises these calls.
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let toastT = 0;
+function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), 3500); }
+async function api(path, body) {
+  const r = await fetch("api/" + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+function tick() { const d = new Date(); $("#clock").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+async function load() {
+  try {
+    const s = await api("state");
+    $("#act").textContent = s.activity ? "Now: " + s.activity : "No activity running";
+    const keep = document.activeElement?.dataset?.k;
+    $("#smart").innerHTML = s.smart.length ? s.smart.map((b) => `<button class="tap" data-k="s:${esc(b.id)}" data-run="${esc(b.id)}">${esc(b.name)}</button>`).join("") : `<p class="empty">No Smart Controls yet: make them in the builder.</p>`;
+    $("#trig").innerHTML = s.triggers.length ? s.triggers.map((t) => `<button class="row" role="switch" aria-checked="${t.on}" data-k="t:${esc(t.id)}" data-trig="${esc(t.id)}"><span>${esc(t.name)}<small>${t.on ? "On: it reacts to its events" : "Off"}</small></span><span class="sw" aria-hidden="true"></span></button>`).join("") : `<p class="empty">No triggers yet.</p>`;
+    if (keep) document.querySelector(`[data-k="${CSS.escape(keep)}"]`)?.focus();
+    else if (!document.activeElement || document.activeElement === document.body) document.querySelector(".tap,.row")?.focus();
+  } catch (e) { $("#act").textContent = "Can't reach Remote Self-Control: " + e.message; }
+}
+document.addEventListener("click", async (e) => {
+  const run = e.target.closest("[data-run]"), trig = e.target.closest("[data-trig]");
+  if (run) {
+    run.classList.add("busy");
+    try { const r = await api("run", { id: run.dataset.run }); toast(r.summary || "Done"); } catch (err) { toast("Didn't run: " + err.message); }
+    run.classList.remove("busy");
+  } else if (trig) {
+    const on = trig.getAttribute("aria-checked") !== "true";
+    try { await api("trigger", { id: trig.dataset.trig, on }); toast(on ? "Switched on" : "Switched off"); load(); } catch (err) { toast("Not changed: " + err.message); }
+  }
+});
+// D-pad: up / down / left / right move between the buttons (OK presses the one that's focused)
+document.addEventListener("keydown", (e) => {
+  const list = [...document.querySelectorAll(".tap,.row")];
+  if (!list.length || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const i = list.indexOf(document.activeElement);
+  const cols = (el) => (el?.classList.contains("tap") ? 2 : 1);
+  const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" ? -cols(document.activeElement) : cols(document.activeElement);
+  const n = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + step));
+  list[n].focus(); list[n].scrollIntoView({ block: "nearest" });
+  e.preventDefault();
+});
+// battery, when the web view shares it (device_api)
+if (navigator.getBattery) navigator.getBattery().then((b) => { const show = () => { $("#bat").textContent = Math.round(b.level * 100) + " %" + (b.charging ? " ⚡" : ""); }; show(); b.addEventListener("levelchange", show); b.addEventListener("chargingchange", show); }).catch(() => {});
+// refresh while shown; the Remote pauses hidden pages, and wakes them with "resume"
+tick(); load();
+setInterval(tick, 10000);
+setInterval(() => { if (!document.hidden) load(); }, 20000);
+document.addEventListener("resume", () => { tick(); load(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); load(); } });
+</script>
+</body>
+</html>
