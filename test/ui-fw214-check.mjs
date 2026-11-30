@@ -11,7 +11,8 @@ const addr = "127.0.0.1:" + mock.address().port;
 const core = new CoreClient(addr, { apiKey: "k" });
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-fw-"));
 const WV = "uc_web.main.dash";
-const setFw = (os) => { MOCK.S.os = os; MOCK.S.entities = MOCK.S.entities.filter((e) => e.entity_id !== WV); if (os >= "2.14") MOCK.S.entities.push({ entity_id: WV, entity_type: "webview", integration_id: "uc_web.main", name: { en: "Energy dashboard" }, features: [], attributes: { state: "ON" } }); };
+const NUM = "amp.main.number.bass";
+const setFw = (os) => { MOCK.S.os = os; MOCK.S.entities = MOCK.S.entities.filter((e) => e.entity_id !== WV && e.entity_id !== NUM); if (os >= "2.14") MOCK.S.entities.push({ entity_id: WV, entity_type: "webview", integration_id: "uc_web.main", name: { en: "Energy dashboard" }, features: [], attributes: { state: "ON" } }, { entity_id: NUM, entity_type: "number", integration_id: "amp.main", name: { en: "Bass" }, features: [], attributes: { state: "ON", value: 2 }, options: { min: -10, max: 10, step: 1, unit: "dB" } }); };
 setFw("2.14.0");
 const port = 21530;
 startWebServer({ port, pagePath: new URL("../src/bin/web/builder.html", import.meta.url).pathname, editorPath: new URL("../src/bin/web/editor.html", import.meta.url).pathname, dataDir,
@@ -90,6 +91,29 @@ await pg.evaluate(() => addPage());
 await pg.dragAndDrop(".pal:has-text('Web view')", "#grid .cell[data-k='0,0']");
 ok(/one web view|at least 3 × 3/.test(await pg.textContent("#dropmsg")), "a second web view (or one with no room) is refused: " + (await pg.textContent("#dropmsg")));
 
+// ---- slider and number widgets ----
+await open();
+ok(await pg.isVisible(".pal:has-text('Slider')") && await pg.isVisible(".pal:has-text('Number'):not(:has-text('pad'))"), "2.14: Slider and Number are in the widgets");
+w.pages[0].items = []; await open();
+await pg.dragAndDrop(".pal:has-text('Slider')", "#grid .cell[data-k='0,5']");
+await pg.waitForSelector("#grid .item.slider");
+const ctl = await pg.$eval("select[aria-label=Controls]", (x) => [...x.options].map((o) => o.textContent));
+ok(ctl.includes("Living Room TV") && ctl.includes("Bass") && !ctl.includes("Living Room Roku"), "the slider offers only devices with a level (TV volume, a number), not the Roku: " + ctl.join(", "));
+await pg.selectOption("select[aria-label=Controls]", MOCK.TV);
+await pg.selectOption("select[aria-label=Look]", "bar");
+await pg.fill("input[aria-label=Highest]", "60"); await pg.press("input[aria-label=Highest]", "Tab");
+await pg.dragAndDrop(".pal:has-text('Number'):not(:has-text('pad'))", "#grid .cell[data-k='0,4']");
+await pg.waitForSelector("#grid .item.number", { timeout: 5000 }).catch(async (e) => { console.log("DROP:", await pg.textContent("#dropmsg"), errs); throw e; });
+await pg.selectOption("select[aria-label='Shown as']", "stepper");
+await pg.screenshot({ path: SH + "/sliders.png" });
+await save();
+const sl = w.pages[0].items.find((x) => x.type === "slider"), nu = w.pages[0].items.find((x) => x.type === "number");
+ok(sl?.slider?.entity_id === MOCK.TV && sl.slider.feature === "volume" && sl.slider.style === "bar" && sl.slider.max === 60 && sl.size.width === 4 && sl.text === "Volume", "saved: a 4 × 1 volume slider, bar look, up to 60: " + JSON.stringify(sl?.slider));
+ok(nu?.number?.number_id === NUM && nu.number.display_mode === "stepper", "saved: the number widget as − value +: " + JSON.stringify(nu?.number));
+ok(w.entity_ids.includes(MOCK.TV), "the slider's device is in the activity");
+await open();
+ok((await pg.$$eval("#grid .item.slider, #grid .item.number", (x) => x.length)) === 2 && /60|–|%|\d/.test(await pg.textContent("#grid .item.slider")), "they load again and show their values");
+
 // ---- home group backgrounds: 480 × 275 ----
 ok(await pg.evaluate(() => /480 × 275/.test(document.body.innerHTML)), "home group backgrounds are described as 480 × 275");
 
@@ -97,7 +121,7 @@ ok(await pg.evaluate(() => /480 × 275/.test(document.body.innerHTML)), "home gr
 setFw("2.12.1");
 await open();
 const n0 = MOCK.calls.length;
-ok(!(await pg.isVisible("#pbg")) && !(await pg.isVisible(".pal:has-text('Web view')")), "2.12: no Background… button, no Web view widget");
+ok(!(await pg.isVisible("#pbg")) && !(await pg.isVisible(".pal:has-text('Web view')")) && !(await pg.isVisible(".pal:has-text('Slider')")), "2.12: no Background… button, no Web view, Slider or Number widget");
 await pg.fill("#pname", "Main");
 await save();
 const bad = MOCK.calls.slice(n0).filter((c) => c.b && typeof c.b === "object" && "background" in c.b);

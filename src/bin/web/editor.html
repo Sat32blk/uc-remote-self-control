@@ -155,6 +155,14 @@ input[type=number]{width:70px}
 .item.sensor .val{font-size:20px;font-weight:700}
 .item.stale{border-color:#dc2626 !important;opacity:.75}
 .item.select .box{border:1px solid #4b5563;border-radius:6px;padding:4px 10px;font-size:13px;width:90%;display:flex;justify-content:space-between}
+.cbx{display:flex;align-items:center;gap:6px;font-size:13px;flex:1 1 100%}
+.item.slider,.item.number{flex-direction:column;align-items:stretch;justify-content:center;gap:5px;padding:6px 10px}
+.item.slider .lbl,.item.number .lbl{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .track{display:block;height:6px;border-radius:99px;background:#3a3f48;overflow:hidden}.item .track i{display:block;height:100%;background:#e5e7eb;border-radius:99px}
+.item .track.bar{height:auto;flex:1;min-height:14px;border-radius:10px;position:relative}.item .track.bar i{border-radius:0;background:#8b93a1}
+.item .track.bar .in{position:absolute;inset:0;display:flex;align-items:center;padding:0 10px;font-size:12px;font-weight:600;color:#fff;text-shadow:0 1px 2px #000;white-space:nowrap}
+.item.slider.vert{flex-direction:column-reverse}.item.slider.vert .track{width:8px;height:auto;flex:1;margin:0 auto;display:flex;align-items:flex-end}.item.slider.vert .track i{width:100%}
+.item .step{display:flex;align-items:center;justify-content:space-between;font-size:13px}.item .step b{width:24px;height:24px;border-radius:50%;background:#3a3f48;display:grid;place-items:center}
 .item.webview .wv{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:100%;text-align:center;font-size:12px}
 .item.media{flex-direction:row;gap:10px;justify-content:flex-start;padding:8px}
 .item.media .art{width:48px;height:48px;border-radius:8px;background:linear-gradient(135deg,#7c2d12,#1e3a8a);flex:none}
@@ -1081,7 +1089,7 @@ function presets(p) {
   return [0, 0.25, 0.5, 0.75, 1].map((f) => { const v = Math.round(min + f * (max - min)); return [v, v + unit]; });
 }
 function addDevice(x) {
-  const d = { id: x.id, name: x.name || x.id, type: x.type || "?", integration: x.integration || "", features: x.features || [], icon: x.icon || null, cmds: [], state: x.current?.state, missing: !!x.missing };
+  const d = { id: x.id, name: x.name || x.id, type: x.type || "?", integration: x.integration || "", features: x.features || [], icon: x.icon || null, cmds: [], state: x.current?.state, missing: !!x.missing, cur: x.current || {} };
   if (d.type === "sensor") { d.value = x.current?.value ?? "–"; d.unit = x.current?.unit || ""; }
   DEVICES.push(d); DEV[d.id] = d;
   for (const c of x.commands || []) {
@@ -1248,7 +1256,28 @@ let model = "ucr3"; // "ucr3" | "ucr2": from the remote's model number
 let FW = ""; // the remote's firmware (os), e.g. "2.14.0"
 /** firmware at least a.b.c */
 const fwAtLeast = (want) => { const a = String(FW).split(/[.-]/).map(Number), b = want.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; } return true; };
-const CAN_BG = () => fwAtLeast("2.14.0"), CAN_WEB = () => fwAtLeast("2.14.0");
+const CAN_BG = () => fwAtLeast("2.14.0"), CAN_WEB = () => fwAtLeast("2.14.0"), CAN_SLIDER = () => fwAtLeast("2.14.0");
+// the slider widget's features (firmware 2.14+): type → [feature, label, the feature the entity must have, attribute, range for the drawing]
+const SLIDER_FEATURES = {
+  media_player: [["volume", "Volume", "volume", "volume", 100]],
+  light: [["dim", "Brightness", "dim", "brightness", 255], ["color_temperature", "Colour temperature", "color_temperature", "color_temperature", 100]],
+  cover: [["position", "Position", "position", "position", 100]],
+  climate: [["target_temperature", "Target temperature", "target_temperature", "target_temperature", 0]],
+  number: [["value", "Value", null, "value", 0]]
+};
+/** the slider features this device can use (an entity with none of them can't be a slider's target) */
+const sliderFeats = (d) => (SLIDER_FEATURES[d?.type] || []).filter(([, , need]) => !need || (d.features || []).includes(need));
+const canSlide = (d) => sliderFeats(d).length > 0;
+/** the value a slider or number widget shows, as 0..1 for the drawing, and as text */
+function widgetLevel(it) {
+  const d = DEV[it.entity], o = it.raw?.[it.type] || {};
+  if (!d) return { f: 0.4, txt: "–" };
+  const f = (it.type === "number" ? sliderFeats(d)[0] : sliderFeats(d).find((x) => x[0] === (o.feature || sliderFeats(d)[0]?.[0]))) || [];
+  const v = Number(d.cur?.[f[3]]);
+  const max = f[4] || Number(d.cur?.max) || 100, min = Number(d.cur?.min) || 0;
+  if (!isFinite(v)) return { f: 0.4, txt: "–" };
+  return { f: Math.max(0, Math.min(1, (v - min) / ((max - min) || 1))), txt: f[0] === "dim" ? Math.round((v / 255) * 100) + " %" : String(Math.round(v * 10) / 10) + (d.cur?.unit ? " " + d.cur.unit : f[4] === 100 && f[0] !== "volume" ? " %" : "") };
+}
 let modelKnown = false;
 const MODEL_KEYS = {
   ucr3: ["BACK", "HOME", "POWER", "VOLUME_UP", "VOLUME_DOWN", "CHANNEL_UP", "CHANNEL_DOWN", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_MIDDLE", "MUTE", "RECORD", "MENU", "VOICE", "PREV", "STOP", "PLAY", "NEXT"],
@@ -1261,7 +1290,7 @@ const HGROUPS = {}; // device group id -> name (the remote's entity groups)
 
 function itemIn(it) {
   return { id: nid("i"), type: it.type, icon: it.icon || null, text: it.text || "", cmd: it.command ? keyOf(it.command) : null,
-    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || it.webview?.webview_id || null,
+    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || it.webview?.webview_id || it.slider?.entity_id || it.number?.number_id || null,
     loc: { x: it.location?.x || 0, y: it.location?.y || 0 }, size: { w: it.size?.width || 1, h: it.size?.height || 1 }, raw: it };
 }
 function itemOut(x) {
@@ -1277,6 +1306,8 @@ function itemOut(x) {
   if (x.type === "select") o.select = { ...(o.select || {}), select_id: x.entity }; else delete o.select;
   if (x.type === "sensor") o.sensor = { ...(o.sensor || {}), sensor_id: x.entity }; else delete o.sensor;
   if (x.type === "webview") o.webview = { ...(o.webview || {}), webview_id: x.entity }; else delete o.webview;
+  if (x.type === "slider") o.slider = { ...(o.slider || {}), entity_id: x.entity }; else delete o.slider;
+  if (x.type === "number") o.number = { ...(o.number || {}), number_id: x.entity }; else delete o.number;
   return o;
 }
 function stepIn(s) {
@@ -1475,8 +1506,8 @@ function fits(pg, loc, size, ignoreId) {
   return null;
 }
 function itemAt(pg, x, y) { return pg.items.find((it) => x >= it.loc.x && x < it.loc.x + it.size.w && y >= it.loc.y && y < it.loc.y + it.size.h); }
-const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4] };
-const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view" };
+const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4], slider: [4, 1], number: [4, 1] };
+const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view", slider: "Slider", number: "Number" };
 
 // ---------------------------------------------------------------------------------------------
 // Drag and drop
@@ -1553,6 +1584,18 @@ function dropOnGrid(t) {
     const it = { id: nid("i"), type: DRAG.type, loc: t.loc, size: t.size };
     if (DRAG.type === "text") it.text = "Button";
     const need = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview" }[DRAG.type];
+    if (DRAG.type === "slider") {
+      if (t.size.w * t.size.h < 2) { dropMsg("A slider needs at least 2 × 1 squares (1 × 2 for a vertical one).", "err"); return; }
+      it.entity = act().devices.find((d) => canSlide(DEV[d])) || DEVICES.find((d) => canSlide(d))?.id || null;
+      if (!it.entity) { dropMsg("Nothing on your remote has a level a slider can set (volume, brightness, position, temperature, a number).", "err"); return; }
+      it.raw = { slider: { feature: sliderFeats(DEV[it.entity])[0][0], show_value: true, update_mode: DEV[it.entity].type === "light" || DEV[it.entity].type === "media_player" ? "live" : "on_release" } };
+      it.text = it.text || sliderFeats(DEV[it.entity])[0][1];
+    }
+    if (DRAG.type === "number") {
+      it.entity = act().devices.find((d) => DEV[d]?.type === "number") || DEVICES.find((d) => d.type === "number")?.id || null;
+      if (!it.entity) { dropMsg("There's no number on your remote yet (a value an integration offers, e.g. a bass level).", "err"); return; }
+      it.raw = { number: { display_mode: "auto" } };
+    }
     if (DRAG.type === "webview") {
       if (t.size.w < 3 || t.size.h < 3) { dropMsg("A web view needs at least 3 × 3 squares: make room, or drop it where 3 × 3 is free.", "err"); return; }
       const other = act().pages.find((p) => p.items.some((x) => x.type === "webview"));
@@ -1622,9 +1665,16 @@ function renderGrid() {
     else if (it.type === "select") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "box" }, el("span", {}, d?.name || d?.options?.[0] || "–"), el("span", {}, "▾"))); }
     else if (it.type === "media_player") node.append(el("span", { class: "art" }), el("span", { class: "meta" }, el("span", { style: "font-weight:600" }, "Now playing"), el("span", { class: "lbl" }, devName(it.entity))));
     else if (it.type === "numpad") node.append(el("span", { class: "keys" }, ..."123456789·0⌫".split("").map((k) => el("span", {}, k))));
+    else if (it.type === "slider") { const lv = widgetLevel(it), o = it.raw?.slider || {}, vert = it.size.h > it.size.w; node.classList.toggle("vert", vert);
+      if (o.style === "buttons") node.append(el("span", { class: "lbl" }, it.text || (o.show_name ? devName(it.entity) : "")), el("span", { class: "step" }, el("b", {}, "−"), el("span", {}, lv.txt), el("b", {}, "+")));
+      else { const label = (it.text || (o.show_name ? devName(it.entity) : "")) + (o.show_value === false ? "" : "  " + lv.txt), fill = el("i", { style: vert ? `height:${lv.f * 100}%` : `width:${lv.f * 100}%` });
+        if (o.style === "bar") node.append(el("span", { class: "track bar" }, fill, el("span", { class: "in" }, label))); // the level bar: label and value inside
+        else node.append(el("span", { class: "lbl" }, label), el("span", { class: "track" }, fill)); } }
+    else if (it.type === "number") { const lv = widgetLevel(it), o = it.raw?.number || {};
+      node.append(el("span", { class: "lbl" }, it.text || (o.show_name ? devName(it.entity) : devName(it.entity))), o.display_mode === "slider" ? el("span", { class: "track" }, el("i", { style: `width:${lv.f * 100}%` })) : el("span", { class: "step" }, el("b", {}, "−"), el("span", {}, lv.txt), el("b", {}, "+"))); }
     else if (it.type === "webview") node.append(el("span", { class: "wv" }, el("span", { style: "font-size:22px" }, "🌐"), el("b", {}, devName(it.entity)), el("span", { class: "lbl" }, it.raw?.webview?.interactive === false ? "tap opens it full screen" : "web page")));
     else if (!TYPE_NAME[it.type]) node.append(el("span", { class: "lbl" }, it.type));
-    if (["sensor", "select", "media_player", "webview"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
+    if (["sensor", "select", "media_player", "webview", "slider", "number"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
     g.append(node);
   }
   $("#scr-act").textContent = act().name + (act().editable ? "" : " 🔒");
@@ -2469,13 +2519,36 @@ function renderInspector() {
   if (!it) { box.replaceChildren(el("h2", {}, "Selected item"), el("p", { class: "hint" }, act().editable ? "Click an item on the screen, a physical key or the touch slider to edit it. Tip: click a picture, then a spot on the screen, to place it without dragging." : lockText(act()))); return; }
   if (!act().editable) { box.replaceChildren(el("h2", {}, TYPE_NAME[it.type]), el("p", { class: "warn" }, lockText(act()))); return; }
   const f = (label, ctl) => el("label", { class: "f" }, label, ctl);
-  const kids = [el("div", { class: "row", style: "align-items:center" }, it.type === "icon" ? picThumb(picOf(it.icon), 40) : el("span", { class: "thumb", style: "width:40px;height:40px;background:#1c1c20;font-size:12px" }, it.type === "text" ? "Aa" : it.type === "sensor" ? "°" : it.type === "select" ? "▾" : it.type === "numpad" ? "123" : it.type === "webview" ? "🌐" : "▶"),
+  const kids = [el("div", { class: "row", style: "align-items:center" }, it.type === "icon" ? picThumb(picOf(it.icon), 40) : el("span", { class: "thumb", style: "width:40px;height:40px;background:#1c1c20;font-size:12px" }, it.type === "text" ? "Aa" : it.type === "sensor" ? "°" : it.type === "select" ? "▾" : it.type === "numpad" ? "123" : it.type === "webview" ? "🌐" : it.type === "slider" ? "━●" : it.type === "number" ? "±" : "▶"),
     el("div", {}, el("h3", {}, TYPE_NAME[it.type]), el("span", { class: "hint" }, `${pos(it.loc)} · ${it.size.w} × ${it.size.h}`)))];
   const row = el("div", { class: "row" });
   if (it.type === "icon") row.append(f("Picture", el("span", { class: "hint", style: "padding:7px 0" }, (picOf(it.icon)?.short || "?") + " — drop another picture on the button to change it")));
-  if (["text", "sensor", "select"].includes(it.type)) row.append(f(it.type === "text" ? "Text" : "Label (optional)", el("input", { type: "text", maxlength: "50", value: it.text || "", on: { input: (e) => { it.text = e.target.value; renderGrid(); dirty(); } } })));
+  if (["text", "sensor", "select", "slider", "number"].includes(it.type)) row.append(f(it.type === "text" ? "Text" : "Label (optional)", el("input", { type: "text", maxlength: "50", value: it.text || "", on: { input: (e) => { it.text = e.target.value; renderGrid(); dirty(); } } })));
   if (["icon", "text"].includes(it.type)) row.append(el("div", { class: "fdiv", style: "flex:1 1 100%" }, el("span", { class: "flab" }, "What it does"), cmdPicker("item-" + it.id, cmdOptions(), it.cmd, (v) => { it.cmd = v || null; log(`Command of the ${TYPE_NAME[it.type].toLowerCase()} at ${pos(it.loc)} set`); renderAll(); needsSetup(v); })));
-  const ent = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview" }[it.type];
+  const ent = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview", number: "number" }[it.type];
+  if (it.type === "slider") {
+    const raw = it.raw = it.raw || {}; const o = raw.slider = raw.slider || {};
+    const ch = (k, v) => { if (v === "" || v === undefined || v === null) delete o[k]; else o[k] = v; renderGrid(); dirty(); };
+    const list = DEVICES.filter(canSlide);
+    row.append(f("Controls", sel([...(DEV[it.entity] ? [] : [[it.entity || "", (it.entity || "?") + " (not on the remote)"]]), ...list.map((d) => [d.id, d.name])], it.entity, (v) => { it.entity = v; const fs = sliderFeats(DEV[v]); if (!fs.some((x) => x[0] === o.feature)) o.feature = fs[0]?.[0]; log(`Slider now controls ${devName(v)}`); renderAll(); }, "Controls")),
+      f("Level", sel(sliderFeats(DEV[it.entity]).map(([k, l]) => [k, l]), o.feature || sliderFeats(DEV[it.entity])[0]?.[0], (v) => { o.feature = v; renderAll(); dirty(); }, "Level")),
+      f("Look", sel([["default", "Thin slider"], ["bar", "Level bar"], ["buttons", "− value + buttons"]], o.style || "default", (v) => ch("style", v === "default" ? "" : v), "Look")),
+      f("Sends", sel([["on_release", "When I let go"], ["live", "While I drag (lights, volume)"]], o.update_mode || "on_release", (v) => ch("update_mode", v === "on_release" ? "" : v), "Sends")),
+      f("Lowest", el("input", { type: "number", value: o.min ?? "", placeholder: "the device's", "aria-label": "Lowest", style: "width:90px", on: { change: (e) => ch("min", e.target.value === "" ? "" : Number(e.target.value)) } })),
+      f("Highest", el("input", { type: "number", value: o.max ?? "", placeholder: "e.g. 60 for volume", "aria-label": "Highest", style: "width:110px", on: { change: (e) => ch("max", e.target.value === "" ? "" : Number(e.target.value)) } })),
+      f("Colour", sel([["auto", "Automatic"], ["neutral", "Plain"], ["entity", "The light's colour"], ["gradient", "Gradient"]], o.color || "auto", (v) => ch("color", v === "auto" ? "" : v), "Colour")),
+      f("Fill", sel([["auto", "Automatic"], ["start", "From the start"], ["center", "From the middle (0)"], ["cursor", "Only a marker"]], o.fill || "auto", (v) => ch("fill", v === "auto" ? "" : v), "Fill")),
+      el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: o.show_value !== false, on: { change: (e) => ch("show_value", e.target.checked ? "" : false) } }), " Show the value"),
+      el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: !!o.show_name, on: { change: (e) => ch("show_name", e.target.checked || "") } }), " Show the device's name as the label"));
+    if (DEV[it.entity] && DEV[it.entity].type !== "number" && !act().devices.includes(it.entity)) row.append(el("p", { class: "hint", style: "flex:1 1 100%" }, "A slider's device has to be in the activity: it's added when you save."));
+  }
+  if (it.type === "number") {
+    const raw = it.raw = it.raw || {}; const o = raw.number = raw.number || {};
+    const ch = (k, v) => { if (v === "" || v === undefined) delete o[k]; else o[k] = v; renderGrid(); dirty(); };
+    row.append(f("Shown as", sel([["auto", "The number's own choice"], ["slider", "Slider"], ["stepper", "− value + buttons"]], o.display_mode || "auto", (v) => ch("display_mode", v), "Shown as")),
+      f("Step", el("input", { type: "number", value: o.step ?? "", placeholder: "the number's own", "aria-label": "Step", style: "width:110px", on: { change: (e) => ch("step", e.target.value === "" ? "" : Number(e.target.value)) } })),
+      el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: !!o.show_name, on: { change: (e) => ch("show_name", e.target.checked || "") } }), " Show the number's name as the label"));
+  }
   if (it.type === "webview") {
     const raw = it.raw = it.raw || {}; raw.webview = raw.webview || {};
     row.append(f("Touch", sel([["1", "Use the page here (taps go to the page)"], ["0", "Only show it (a tap opens it full screen)"]], raw.webview.interactive === false ? "0" : "1", (v) => { raw.webview.interactive = v === "1"; renderAll(); dirty(); }, "Touch")),
@@ -2487,7 +2560,7 @@ function renderInspector() {
   const wIn = el("input", { type: "number", min: it.type === "webview" ? "3" : "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });
   const hIn = el("input", { type: "number", min: "1", max: String(pg.grid.h), value: it.size.h, "aria-label": "Height" });
   const smsg = el("span", { class: "status" });
-  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = it.type === "webview" && (ns.w < 3 || ns.h < 3) ? "a web view is at least 3 × 3" : fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
+  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = it.type === "webview" && (ns.w < 3 || ns.h < 3) ? "a web view is at least 3 × 3" : it.type === "slider" && ns.w * ns.h < 2 ? "a slider is at least 2 × 1 (or 1 × 2)" : fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
   wIn.addEventListener("change", apply); hIn.addEventListener("change", apply);
   size.append(f("Width", wIn), f("Height", hIn), smsg);
   kids.push(size);
@@ -2502,8 +2575,8 @@ function removeItem(id) { const pg = page(), it = pg.items.find((x) => x.id === 
 // Palette and pictures
 // ---------------------------------------------------------------------------------------------
 function renderPalette() {
-  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123", webview: "🌐" };
-  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).filter((t) => t !== "webview" || CAN_WEB()).map((t) => el("div", { class: "pal", draggable: "true", title: `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
+  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123", webview: "🌐", slider: "━●─", number: "− 5 +" };
+  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).filter((t) => (t !== "webview" || CAN_WEB()) && (!["slider", "number"].includes(t) || CAN_SLIDER())).map((t) => el("div", { class: "pal", draggable: "true", title: `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
     on: { dragstart: (e) => startDrag(e, { kind: "new", type: t }), dragend: endDrag } }, el("span", { class: "ic" }, icons[t]), TYPE_NAME[t], el("span", { class: "hint", style: "font-size:11px" }, DEFAULT_SIZE[t].join(" × ")))));
 }
 function usedPics() {
@@ -3025,7 +3098,7 @@ function mergeItems(base, mine, theirs, notes, pageName) {
 }
 /** Widgets (sensor, select, media widget) whose device isn't on the remote any more: the remote refuses a page
  *  that has one ("Invalid sensor configuration"), so they're left out, with a note. */
-const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id, webview: (o) => o.webview?.webview_id };
+const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id, webview: (o) => o.webview?.webview_id, slider: (o) => o.slider?.entity_id, number: (o) => o.number?.number_id };
 const goneDevice = (id) => !id || !DEV[id] || DEV[id].type === "?";
 function dropStale(items, notes, pageName) {
   return items.filter((o) => {
