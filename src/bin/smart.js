@@ -30,6 +30,9 @@
 //   { "set_var": "night", "to": "on" }
 //   { "save_settings": "night" } / { "restore_settings": "night" }
 //     remember / put back the remote's backlight, display, sound and haptic settings
+//   { "show": "alert", "title": "Washer", "text": "done", "camera": "camera.door", "buttons": [{ "label": "Lights on", "run": "smart_x" }] }
+//                                                           show on the remote (firmware 2.14+): "alert", "now" (playing),
+//                                                           "camera", "keys" (keyboard) or "panel": opens that web view full screen
 //   { "page": "Apps", "activity": "<activity id or alias>" }  go to a page (name, page id or "#n");
 //     without "activity" the activity on screen jumps to it, otherwise that activity opens on it next time
 //   { "display": "disp_door", "messages": ["Ding dong", "at the door"], "secs": 1 }
@@ -37,6 +40,7 @@
 //   { "run": "smart_x" }                                   run another Smart Control (its own conditions decide)
 //   { "stop": true }
 
+import { checkShowStep } from "./remotepages.js";
 import { readJson, writeText, saveLater } from "./safefile.js";
 import { sleep } from "./util.js";
 
@@ -123,8 +127,10 @@ export function vActions(list, path, errs, ctx) {
       if (a.secs !== undefined && !(Number(a.secs) >= 0.5 && Number(a.secs) <= 60)) errs.push(`${p}.secs: 0.5–60 seconds per message`);
     } else if ("run" in a) {
       if (typeof a.run !== "string" || !ID_RE.test(a.run)) errs.push(`${p}.run: pick a Smart Control`);
+    } else if ("show" in a) {
+      checkShowStep(a, p, errs);
     } else if (!("stop" in a)) {
-      errs.push(`${p}: unknown step (use cmd, self, page, display, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
+      errs.push(`${p}: unknown step (use cmd, self, page, display, show, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
     }
   });
 }
@@ -343,6 +349,9 @@ export class SmartEngine {
         if (!/^no page |^no activity on screen/.test(e.message)) throw e;
         trail.push(`${e.message}, page jump skipped`);
       }
+    } else if (a.show) {
+      if (!this.self.show) throw new Error("showing on the remote isn't available");
+      trail.push(await this.self.show(a));
     } else if (a.display) {
       if (!this.self.display) throw new Error("displays aren't available");
       trail.push(this.self.display(a.display, a.messages, a.secs ?? 1));

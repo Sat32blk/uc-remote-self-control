@@ -5,95 +5,273 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Remote Self-Control</title>
 <style>
-/* Made for the Remote's own web view (480 × 800, portrait, touch; D-pad = arrow keys, OK = Enter). Kept light: no libraries. */
-:root{--bg:#000;--card:#16181d;--line:#2a2e36;--ink:#f2f4f7;--mute:#9aa1ad;--on:#2f9e44;--accent:#f08c00}
+/* Made for the Remote's own web view (480 × 800, portrait, touch; D-pad = arrow keys, OK = Enter, BACK closes).
+   One file, five pages: /remote/ (panel), /remote/now, /remote/camera, /remote/keys, /remote/alert. No libraries. */
+:root{--bg:#000;--card:#16181d;--line:#2a2e36;--ink:#f2f4f7;--mute:#9aa1ad;--on:#2f9e44;--accent:#f08c00;--warn:#e8590c}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;overflow-x:hidden}
 main{padding:14px 14px 28px;max-width:480px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:4px}
 header b{font-size:15px;color:var(--mute);font-weight:600}
 #clock{font-size:26px;font-weight:700}
-#now{color:var(--mute);font-size:14px;margin:0 0 14px;display:flex;justify-content:space-between;gap:8px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px;display:flex;justify-content:space-between;gap:8px}
 h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:18px 0 8px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.tap{display:flex;align-items:center;justify-content:center;text-align:center;min-height:72px;padding:10px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600;font-size:17px;cursor:pointer}
-.tap:focus{outline:none;border-color:var(--accent)}
-.tap:active{transform:scale(.98)}
-.tap.busy{opacity:.6}
+.tap{display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;min-height:72px;padding:10px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600;font-size:17px;cursor:pointer}
+.tap:focus,.chip:focus,.row:focus,input:focus{outline:none;border-color:var(--accent)}
+.tap:active{transform:scale(.98)}.tap.busy{opacity:.6}.tap[disabled]{opacity:.35}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px;padding:8px 14px;margin-bottom:8px;border-radius:14px;border:2px solid var(--line);background:var(--card);width:100%;font:inherit;color:inherit;text-align:left;cursor:pointer}
-.row:focus{outline:none;border-color:var(--accent)}
 .row small{display:block;color:var(--mute);font-size:13px;font-weight:400}
 .sw{flex:none;width:58px;height:32px;border-radius:99px;background:#3a3f48;position:relative;transition:background .15s}
 .sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
 .row[aria-checked=true] .sw{background:var(--on)}.row[aria-checked=true] .sw::after{left:30px}
-.empty{color:var(--mute);font-size:14px;padding:6px 2px}
-#toast{position:fixed;left:12px;right:12px;bottom:14px;padding:12px 14px;border-radius:12px;background:#24282f;color:#fff;font-size:15px;display:none}
+.empty{color:var(--mute);font-size:15px;padding:10px 2px;line-height:1.5}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px}
+.chip{flex:none;border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer}
+.chip.on{background:var(--ink);color:#000;border-color:var(--ink)}
+#toast{position:fixed;left:12px;right:12px;bottom:14px;padding:12px 14px;border-radius:12px;background:#24282f;color:#fff;font-size:15px;display:none;z-index:9}
 #toast.on{display:block}
+section[data-page]{display:none}section[data-page].on{display:block}
+/* now playing */
+.art{width:min(100%,46vh,330px);margin-left:auto!important;margin-right:auto!important;aspect-ratio:1;border-radius:18px;background:#111 center/cover no-repeat;display:grid;place-items:center;color:#555;font-size:64px;margin:4px 0 14px;box-shadow:0 10px 40px rgba(0,0,0,.6)}
+.ttl{font-size:23px;font-weight:700;line-height:1.2;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.art2{color:var(--mute);margin:4px 0 0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog{margin:16px 0 4px}.prog .bar{height:8px;border-radius:99px;background:#2a2e36;overflow:hidden;cursor:pointer}.prog .bar i{display:block;height:100%;background:var(--ink);width:0}
+.prog .t{display:flex;justify-content:space-between;color:var(--mute);font-size:13px;margin-top:5px;font-variant-numeric:tabular-nums}
+.ctl{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:10px;margin:12px 0}.ctl .tap{font-size:28px;min-height:78px}
+.vol{display:flex;align-items:center;gap:10px;margin-top:4px}.vol .tap{min-height:58px;font-size:22px;flex:0 0 74px}
+.vol input[type=range]{flex:1;accent-color:#f2f4f7;height:34px}
+/* camera */
+.cam{width:100%;border-radius:14px;background:#111;display:block;min-height:240px;object-fit:contain}
+.camerr{padding:30px 14px;text-align:center;color:var(--mute);border:2px dashed var(--line);border-radius:14px;line-height:1.5}
+/* keyboard */
+#typed{width:100%;font:inherit;font-size:22px;padding:14px;border-radius:14px;border:2px solid var(--line);background:var(--card);color:var(--ink)}
+.krow{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+/* alert */
+.alert{border:2px solid var(--warn);border-radius:20px;padding:18px;background:linear-gradient(180deg,#2a1608,#16181d)}
+.alert h1{font-size:30px;margin:0 0 6px;line-height:1.15}.alert p{font-size:19px;margin:0;line-height:1.4;white-space:pre-wrap}
+.alert .when{color:var(--mute);font-size:14px;margin-top:10px}
+.hint{color:var(--mute);font-size:13px;text-align:center;margin-top:16px}
 </style>
 </head>
 <body>
 <main>
-  <header><b>Remote Self-Control</b><span id="clock">–:–</span></header>
-  <p id="now"><span id="act">…</span><span id="bat"></span></p>
-  <h2>Smart Controls</h2>
-  <div class="grid" id="smart"><p class="empty">Loading…</p></div>
-  <h2>Triggers</h2>
-  <div id="trig"></div>
+  <header><b id="hdr">Remote Self-Control</b><span id="clock">–:–</span></header>
+  <p class="sub"><span id="act">…</span><span id="bat"></span></p>
+
+  <section data-page="panel">
+    <h2>Smart Controls</h2>
+    <div class="grid" id="smart"><p class="empty">Loading…</p></div>
+    <h2>Triggers</h2>
+    <div id="trig"></div>
+  </section>
+
+  <section data-page="now">
+    <div class="chips" id="players"></div>
+    <div id="nowbox"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section data-page="camera">
+    <div class="chips" id="cams"></div>
+    <div id="cambox"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section data-page="keys">
+    <div class="chips" id="tvs"></div>
+    <input id="typed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type here: it appears on the TV" aria-label="Text for the TV">
+    <div class="krow">
+      <button class="tap" data-key="backspace" aria-label="Backspace">⌫</button>
+      <button class="tap" data-key="clear">Clear</button>
+      <button class="tap" data-key="enter">Search ⏎</button>
+    </div>
+    <p class="hint" id="keyhint">Letters go to the TV as you type. Use it in a search box or a login field on the TV.</p>
+  </section>
+
+  <section data-page="alert">
+    <div id="alertbox"><p class="empty">Loading…</p></div>
+  </section>
 </main>
 <div id="toast" role="status"></div>
 <script>
-// The bearer token the Remote's web view sends with every request to this hub authorises these calls.
+// The bearer key the Remote's web view sends with every request authorises these calls.
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const PAGE = { "/remote/now": "now", "/remote/camera": "camera", "/remote/keys": "keys", "/remote/alert": "alert" }[location.pathname.replace(/\/+$/, "")] || "panel";
+const BASE = location.pathname.replace(/\/(now|camera|keys|alert)\/?$/, "/").replace(/\/?$/, "/");
+const Q = new URLSearchParams(location.search);
 let toastT = 0;
 function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), 3500); }
 async function api(path, body) {
-  const r = await fetch("api/" + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const r = await fetch(BASE + "api/" + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
   return j;
 }
+const mmss = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 function tick() { const d = new Date(); $("#clock").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
-async function load() {
-  try {
-    const s = await api("state");
-    $("#act").textContent = s.activity ? "Now: " + s.activity : "No activity running";
-    const keep = document.activeElement?.dataset?.k;
-    $("#smart").innerHTML = s.smart.length ? s.smart.map((b) => `<button class="tap" data-k="s:${esc(b.id)}" data-run="${esc(b.id)}">${esc(b.name)}</button>`).join("") : `<p class="empty">No Smart Controls yet: make them in the builder.</p>`;
-    $("#trig").innerHTML = s.triggers.length ? s.triggers.map((t) => `<button class="row" role="switch" aria-checked="${t.on}" data-k="t:${esc(t.id)}" data-trig="${esc(t.id)}"><span>${esc(t.name)}<small>${t.on ? "On: it reacts to its events" : "Off"}</small></span><span class="sw" aria-hidden="true"></span></button>`).join("") : `<p class="empty">No triggers yet.</p>`;
-    if (keep) document.querySelector(`[data-k="${CSS.escape(keep)}"]`)?.focus();
-    else if (!document.activeElement || document.activeElement === document.body) document.querySelector(".tap,.row")?.focus();
-  } catch (e) { $("#act").textContent = "Can't reach Remote Self-Control: " + e.message; }
+const keep = () => document.activeElement?.dataset?.k;
+const refocus = (k) => { if (k) document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(); else if (!document.activeElement || document.activeElement === document.body) document.querySelector("section.on .tap, section.on .row, section.on .chip")?.focus(); };
+document.querySelector(`[data-page="${PAGE}"]`).classList.add("on");
+$("#hdr").textContent = { panel: "Remote Self-Control", now: "Now playing", camera: "Camera", keys: "Keyboard", alert: "Alert" }[PAGE];
+
+// ---------------- panel ----------------
+async function loadPanel() {
+  const s = await api("state");
+  $("#act").textContent = s.activity ? "Now: " + s.activity : "No activity running";
+  const k = keep();
+  $("#smart").innerHTML = s.smart.length ? s.smart.map((b) => `<button class="tap" data-k="s:${esc(b.id)}" data-run="${esc(b.id)}">${esc(b.name)}</button>`).join("") : `<p class="empty">No Smart Controls yet: make them in the builder.</p>`;
+  $("#trig").innerHTML = s.triggers.length ? s.triggers.map((t) => `<button class="row" role="switch" aria-checked="${t.on}" data-k="t:${esc(t.id)}" data-trig="${esc(t.id)}"><span>${esc(t.name)}<small>${t.on ? "On: it reacts to its events" : "Off"}</small></span><span class="sw" aria-hidden="true"></span></button>`).join("") : `<p class="empty">No triggers yet.</p>`;
+  refocus(k);
 }
+
+// ---------------- now playing ----------------
+let NOW = null, nowAt = 0, pickPlayer = Q.get("player") || null, volBusy = 0;
+async function loadNow() {
+  const v = await api("now" + (pickPlayer ? "?player=" + encodeURIComponent(pickPlayer) : ""));
+  NOW = v; nowAt = Date.now();
+  $("#act").textContent = v.activity ? "Now: " + v.activity : "No activity running";
+  const p = v.player, k = keep();
+  const list = p ? [{ id: p.id, name: p.name }, ...v.others] : v.others;
+  $("#players").innerHTML = list.length > 1 ? list.map((x) => `<button class="chip ${p && x.id === p.id ? "on" : ""}" data-k="p:${esc(x.id)}" data-player="${esc(x.id)}">${esc(x.name)}</button>`).join("") : "";
+  if (!p) { $("#nowbox").innerHTML = `<p class="empty">Nothing is playing. Start something on a player (Plex, Jellyfin, Emby, the Shield…) and it shows here.</p>`; refocus(k); return; }
+  const can = p.can, volLevel = can.volume && p.volume !== null;
+  $("#nowbox").innerHTML = `
+    <div class="art" style="${p.image ? `background-image:url('${esc(p.image)}')` : ""}" role="img" aria-label="${esc(p.title || "artwork")}">${p.image ? "" : "♪"}</div>
+    <p class="ttl">${esc(p.title || (p.state === "PLAYING" ? "Playing" : p.state === "PAUSED" ? "Paused" : p.name))}</p>
+    <p class="art2">${esc([p.artist, p.album].filter(Boolean).join(" · ") || p.name)}</p>
+    ${p.duration > 0 ? `<div class="prog"><div class="bar" id="seekbar" role="slider" aria-label="Position"><i id="posbar"></i></div><div class="t"><span id="pos">0:00</span><span>${mmss(p.duration)}</span></div></div>` : ""}
+    <div class="ctl">
+      <button class="tap" data-k="c:prev" data-cmd="previous" ${can.previous ? "" : "disabled"} aria-label="Previous">⏮</button>
+      <button class="tap" data-k="c:pp" data-cmd="play_pause" ${can.play_pause ? "" : "disabled"} aria-label="Play or pause">${p.state === "PLAYING" ? "⏸" : "▶"}</button>
+      <button class="tap" data-k="c:next" data-cmd="next" ${can.next ? "" : "disabled"} aria-label="Next">⏭</button>
+    </div>
+    <div class="vol">
+      <button class="tap" data-k="c:vd" data-cmd="volume_down" ${v.volumeKeys || can.volume_keys || volLevel ? "" : "disabled"} aria-label="Volume down">🔉</button>
+      ${volLevel ? `<input type="range" min="0" max="100" value="${p.volume}" id="volr" aria-label="Volume">` : `<span class="empty" style="flex:1;text-align:center;padding:0">${v.volumeKeys ? "the activity's volume" : "volume"}</span>`}
+      <button class="tap" data-k="c:vu" data-cmd="volume_up" ${v.volumeKeys || can.volume_keys || volLevel ? "" : "disabled"} aria-label="Volume up">🔊</button>
+    </div>
+    <p class="hint">The remote's volume and ⏯ keys work here too. BACK closes.</p>`;
+  const r = $("#volr");
+  if (r) r.addEventListener("change", async () => { volBusy = Date.now(); try { await api("now", { player: p.id, cmd: "volume", value: Number(r.value) }); } catch (e) { toast(e.message); } });
+  const sb = $("#seekbar");
+  if (sb && can.seek) sb.addEventListener("click", async (e) => { const f = (e.clientX - sb.getBoundingClientRect().left) / sb.clientWidth; try { await api("now", { player: p.id, cmd: "seek", value: f * p.duration }); setTimeout(loadNow, 600); } catch (err) { toast(err.message); } });
+  drawPos(); refocus(k);
+}
+function drawPos() {
+  const p = NOW?.player; if (!p || !(p.duration > 0) || !$("#posbar")) return;
+  const pos = Math.min(p.duration, p.position + (p.state === "PLAYING" ? (Date.now() - nowAt) / 1000 : 0));
+  $("#posbar").style.width = (pos / p.duration) * 100 + "%"; $("#pos").textContent = mmss(pos);
+}
+
+// ---------------- camera ----------------
+let CAMS = [], cam = Q.get("e") || null, camTimer = 0;
+async function loadCams() {
+  try { const r = await api("cameras"); CAMS = r.cameras; if (r.pick) cam = r.pick; }
+  catch (e) { $("#cambox").innerHTML = `<div class="camerr">${esc(e.message)}</div>`; return; }
+  if (!CAMS.length) { $("#cambox").innerHTML = `<div class="camerr">Home Assistant has no cameras.</div>`; return; }
+  if (!cam || !CAMS.some((c) => c.id === cam)) cam = CAMS[0].id;
+  drawCams();
+}
+function drawCams() {
+  $("#cams").innerHTML = CAMS.length > 1 ? CAMS.map((c) => `<button class="chip ${c.id === cam ? "on" : ""}" data-k="cam:${esc(c.id)}" data-cam="${esc(c.id)}">${esc(c.name)}</button>`).join("") : "";
+  $("#act").textContent = CAMS.find((c) => c.id === cam)?.name || "";
+  $("#cambox").innerHTML = `<img class="cam" id="camimg" alt="${esc(cam)}"><p class="hint">◀ ▶ other cameras · BACK closes</p>`;
+  snap();
+}
+function snap() {
+  clearTimeout(camTimer);
+  const img = $("#camimg"); if (!img || !cam) return;
+  const next = new Image();
+  next.onload = () => { img.src = next.src; camTimer = setTimeout(snap, document.hidden ? 5000 : 1000); };
+  next.onerror = () => { camTimer = setTimeout(snap, 4000); };
+  next.src = BASE + "api/camera.jpg?e=" + encodeURIComponent(cam) + "&t=" + Date.now();
+}
+
+// ---------------- keyboard ----------------
+let TVS = [], tv = null, sent = "", typing = Promise.resolve(), typeTimer = 0;
+async function loadKeys() {
+  TVS = (await api("keys")).devices;
+  if (!TVS.length) { $("#tvs").innerHTML = ""; $("#keyhint").textContent = "Add your Android TV in the builder first (Android TV apps): the keyboard types into it over network debugging."; return; }
+  if (!tv || !TVS.some((t) => t.id === tv)) tv = TVS[0].id;
+  $("#tvs").innerHTML = TVS.length > 1 ? TVS.map((t) => `<button class="chip ${t.id === tv ? "on" : ""}" data-tv="${esc(t.id)}">${esc(t.name)}</button>`).join("") : "";
+  $("#act").textContent = "Typing on " + (TVS.find((t) => t.id === tv)?.name || "the TV");
+}
+const keyCmd = (body) => (typing = typing.then(() => api("keys", { device: tv, ...body })).catch((e) => toast(e.message)));
+function syncTyped() {
+  const now = $("#typed").value;
+  if (now === sent) return;
+  if (now.startsWith(sent)) keyCmd({ text: now.slice(sent.length) });
+  else if (sent.startsWith(now)) { for (let i = 0; i < sent.length - now.length; i++) keyCmd({ key: "backspace" }); }
+  else { keyCmd({ key: "clear" }); if (now) keyCmd({ text: now }); }
+  sent = now;
+}
+$("#typed").addEventListener("input", () => { clearTimeout(typeTimer); typeTimer = setTimeout(syncTyped, 250); });
+$("#typed").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(typeTimer); syncTyped(); keyCmd({ key: "enter" }); toast("Sent"); } });
+
+// ---------------- alert ----------------
+let lastAlert = "";
+async function loadAlert() {
+  const a = (await api("alert")).alert;
+  if (!a) { $("#alertbox").innerHTML = `<p class="empty">No alerts. A trigger or a Smart Control with the step "Show on the remote" puts one here.</p>`; return; }
+  $("#act").textContent = "";
+  const when = a.ago < 60 ? "just now" : a.ago < 3600 ? `${Math.round(a.ago / 60)} min ago` : new Date(Date.now() - a.ago * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (lastAlert === a.id + when) return;
+  lastAlert = a.id + when;
+  const k = keep();
+  $("#alertbox").innerHTML = `<div class="alert">${a.title ? `<h1>${esc(a.title)}</h1>` : ""}${a.text ? `<p>${esc(a.text)}</p>` : ""}<div class="when">${when}</div></div>
+    ${a.camera ? `<img class="cam" id="alertcam" alt="${esc(a.camera)}" style="margin-top:12px">` : ""}
+    ${a.buttons.length ? `<div class="grid" style="margin-top:14px">${a.buttons.map((b, i) => `<button class="tap" data-k="ab:${i}" data-run="${esc(b.run)}">${esc(b.label)}</button>`).join("")}</div>` : ""}
+    <p class="hint">BACK closes</p>`;
+  if (a.camera) { cam = a.camera; const img = $("#alertcam"); const go = () => { const n = new Image(); n.onload = () => { img.src = n.src; camTimer = setTimeout(go, 1500); }; n.onerror = () => { camTimer = setTimeout(go, 5000); }; n.src = BASE + "api/camera.jpg?e=" + encodeURIComponent(a.camera) + "&t=" + Date.now(); }; clearTimeout(camTimer); go(); }
+  refocus(k);
+}
+
+// ---------------- taps, D-pad ----------------
 document.addEventListener("click", async (e) => {
-  const run = e.target.closest("[data-run]"), trig = e.target.closest("[data-trig]");
+  const run = e.target.closest("[data-run]"), trig = e.target.closest("[data-trig]"), cmd = e.target.closest("[data-cmd]"), pl = e.target.closest("[data-player]"), cm = e.target.closest("[data-cam]"), tvb = e.target.closest("[data-tv]"), key = e.target.closest("[data-key]");
   if (run) {
     run.classList.add("busy");
     try { const r = await api("run", { id: run.dataset.run }); toast(r.summary || "Done"); } catch (err) { toast("Didn't run: " + err.message); }
     run.classList.remove("busy");
   } else if (trig) {
     const on = trig.getAttribute("aria-checked") !== "true";
-    try { await api("trigger", { id: trig.dataset.trig, on }); toast(on ? "Switched on" : "Switched off"); load(); } catch (err) { toast("Not changed: " + err.message); }
-  }
+    try { await api("trigger", { id: trig.dataset.trig, on }); toast(on ? "Switched on" : "Switched off"); loadPanel(); } catch (err) { toast("Not changed: " + err.message); }
+  } else if (cmd && !cmd.disabled) {
+    try { await api("now", { player: NOW?.player?.id, cmd: cmd.dataset.cmd }); setTimeout(loadNow, 500); } catch (err) { toast(err.message); }
+  } else if (pl) { pickPlayer = pl.dataset.player; loadNow(); }
+  else if (cm) { cam = cm.dataset.cam; drawCams(); }
+  else if (tvb) { tv = tvb.dataset.tv; loadKeys(); }
+  else if (key) { clearTimeout(typeTimer); syncTyped(); keyCmd({ key: key.dataset.key }); if (key.dataset.key === "clear") { $("#typed").value = ""; sent = ""; } if (key.dataset.key === "backspace") { $("#typed").value = $("#typed").value.slice(0, -1); sent = $("#typed").value; } }
 });
-// D-pad: up / down / left / right move between the buttons (OK presses the one that's focused)
 document.addEventListener("keydown", (e) => {
-  const list = [...document.querySelectorAll(".tap,.row")];
+  if (document.activeElement?.id === "typed") return; // the text field has the D-pad while typing
+  if (PAGE === "camera" && CAMS.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    const i = CAMS.findIndex((c) => c.id === cam); cam = CAMS[(i + (e.key === "ArrowRight" ? 1 : CAMS.length - 1)) % CAMS.length].id; drawCams(); e.preventDefault(); return;
+  }
+  const list = [...document.querySelectorAll("section.on .tap:not([disabled]), section.on .row, section.on .chip, section.on input")];
   if (!list.length || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  if (e.target?.type === "range" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return; // the volume slider takes left / right
   const i = list.indexOf(document.activeElement);
-  const cols = (el) => (el?.classList.contains("tap") ? 2 : 1);
+  const cols = (el) => (el?.parentElement?.classList.contains("grid") ? 2 : el?.parentElement?.classList.contains("ctl") || el?.parentElement?.classList.contains("krow") ? 3 : 1);
   const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" ? -cols(document.activeElement) : cols(document.activeElement);
   const n = i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + step));
   list[n].focus(); list[n].scrollIntoView({ block: "nearest" });
   e.preventDefault();
 });
+
 // battery, when the web view shares it (device_api)
 if (navigator.getBattery) navigator.getBattery().then((b) => { const show = () => { $("#bat").textContent = Math.round(b.level * 100) + " %" + (b.charging ? " ⚡" : ""); }; show(); b.addEventListener("levelchange", show); b.addEventListener("chargingchange", show); }).catch(() => {});
-// refresh while shown; the Remote pauses hidden pages, and wakes them with "resume"
+
+const LOAD = { panel: loadPanel, now: loadNow, camera: loadCams, keys: loadKeys, alert: loadAlert }[PAGE];
+const EVERY = { panel: 20000, now: 2500, camera: 60000, keys: 30000, alert: 5000 }[PAGE];
+const load = () => LOAD().catch((e) => { $("#act").textContent = "Can't reach Remote Self-Control: " + e.message; });
 tick(); load();
 setInterval(tick, 10000);
-setInterval(() => { if (!document.hidden) load(); }, 20000);
-document.addEventListener("resume", () => { tick(); load(); });
+setInterval(() => { if (!document.hidden) load(); }, EVERY);
+if (PAGE === "now") setInterval(drawPos, 1000);
+if (PAGE === "keys") setTimeout(() => $("#typed").focus(), 300);
+// the Remote pauses hidden pages and wakes them with "resume"
+document.addEventListener("resume", () => { tick(); load(); if (PAGE === "camera") snap(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); load(); } });
 </script>
 </body>

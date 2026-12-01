@@ -156,7 +156,7 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   return { devices, activities, own };
 }
 
-export function startWebServer({ androidApi, remotePagePath = null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
+export function startWebServer({ androidApi, remotePagePath = null, remotePages = () => null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
   /** Everything set up here as one backup; withPictures = include the custom pictures (base64). */
   async function buildBackup(withPictures) {
     const core = getCore();
@@ -674,8 +674,26 @@ export function startWebServer({ androidApi, remotePagePath = null, port, pagePa
       triggersApi.save(v.triggers);
       return send(res, 200, { ok: true });
     }
+    const rp = remotePages?.();
+    if (rp && await rp.route(req, res, url, { send, readJson, servePage, pagePath: remotePagePath })) return;
     return send(res, 404, { error: "not found" });
   }
+  // the builder's settings for the remote pages: Home Assistant (cameras); the token is never sent back
+  routes["GET /api/remote-pages"] = async (req, res) => {
+    const rp = remotePages?.();
+    if (!rp) return send(res, 404, { error: "not in this build" });
+    send(res, 200, { ha: rp.haView(), pages: (await import("./remotepages.js")).REMOTE_PAGES.map((p) => ({ id: p.id, name: p.name, path: p.path })), android: rp.keyDevices() });
+  };
+  routes["POST /api/remote-pages"] = async (req, res) => {
+    const rp = remotePages?.();
+    if (!rp) return send(res, 404, { error: "not in this build" });
+    const b = await readJson(req);
+    try {
+      if (b.test === "cameras") return send(res, 200, { cameras: await rp.cameras() });
+      if (b.test === "alert") return send(res, 200, { summary: await rp.show({ show: "alert", title: "Test alert", text: "Shown from the builder." }) });
+      send(res, 200, { ha: rp.haSave({ url: b.url, token: b.token, clearToken: !!b.clearToken }) });
+    } catch (e) { send(res, 422, { error: e.message }); }
+  };
   if (editorPath) Object.assign(routes, editorRoutes({ getCore, onScreen, dataDir, editorPath, send, readJson, log, warn }));
   const PUBLIC = new Set(["GET /", "GET /api/session", "POST /api/login", "POST /api/logout"]);
 

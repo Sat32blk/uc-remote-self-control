@@ -63,6 +63,14 @@ await pg.selectOption("#trig-list .branch[data-part=then] .line select:nth-of-ty
 await pg.click("#trig-list .branch[data-part=then] button:has-text('Add step')");
 await pg.selectOption("#trig-list .branch[data-part=then] .line:nth-of-type(2) select", "run");
 ok(await pg.$eval("#trig-list .branch[data-part=then] .line:nth-of-type(2) select:nth-of-type(2)", (s) => s.value) === "smart_lights", "Run a Smart Control lists the smart controls");
+// a third step: Show on the remote (an alert with a camera and a button)
+await pg.click("#trig-list .branch[data-part=then] button:has-text('Add step')");
+await pg.selectOption("#trig-list .branch[data-part=then] .line:nth-of-type(3) select", "show");
+await pg.fill("#trig-list .branch[data-part=then] .line:nth-of-type(3) input[aria-label=Title]", "TV is off");
+await pg.fill("#trig-list .branch[data-part=then] .line:nth-of-type(3) input[aria-label=Text]", "Watch Roku ended");
+await pg.fill("#trig-list .branch[data-part=then] .line:nth-of-type(3) input[aria-label='Home Assistant camera (optional)']", "camera.front_door");
+await pg.click("#trig-list .branch[data-part=then] .line:nth-of-type(3) button:has-text('+ Button')");
+await pg.fill("#trig-list .branch[data-part=then] .line:nth-of-type(3) input[aria-label='Button 1']", "Lights on");
 ok(!(await pg.$eval("#trig-save", (x) => x.hidden)), "Save shows once something changed");
 await pg.screenshot({ path: SH + "/trig1.png", fullPage: true });
 await pg.click("#trig-save");
@@ -71,6 +79,7 @@ const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "triggers.json"), "u
 console.log(JSON.stringify(saved));
 ok(saved.length === 1 && saved[0].id === "trg_tv_off_ends_watch_roku" && saved[0].when.entity === TV && saved[0].when.to === "OFF" && saved[0].wait === 0, "saved: id from the name, device, to OFF, no wait");
 ok(JSON.stringify(saved[0].if) === JSON.stringify({ activity_on: "uc.main.watch" }) && saved[0].do[0].cmd === "activity.off" && saved[0].do[1].run === "smart_lights", "saved: condition and steps (" + JSON.stringify(saved[0].do) + ")");
+ok(JSON.stringify(saved[0].do[2]) === JSON.stringify({ show: "alert", title: "TV is off", text: "Watch Roku ended", buttons: [{ label: "Lights on", run: "smart_lights" }], camera: "camera.front_door" }), "saved: Show on the remote, with its button and camera");
 // a device change fires it
 await new Promise((r) => setTimeout(r, 300));
 calls.length = 0;

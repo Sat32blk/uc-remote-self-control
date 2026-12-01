@@ -12,6 +12,7 @@ import { CoreClient, CoreError } from "./core.js";
 import { SmartEngine, validateRules, vCond, vActions } from "./smart.js";
 import { Triggers, validateTriggers, TRIGGER_LIMITS } from "./triggers.js";
 import { startWebServer, builderUrls, lanAddresses, panelToken, fwAtLeast } from "./web.js";
+import { RemotePages, REMOTE_PAGES } from "./remotepages.js";
 import { checkBackup } from "./backup.js";
 import { listActivities, addTile, PAGE_NAME } from "./tile.js";
 import { ReturnTracker, activityGroups } from "./returnbtn.js";
@@ -63,7 +64,8 @@ function saveConfig(c) {
 
 let config = null; // { address, apiKey }
 let core = null; // CoreClient
-let webviewEntity = null, webviewFw = ""; // Remote Self-Control's web view (firmware 2.14+), see checkWebview
+let webviewEntities = [], webviewFw = ""; // Remote Self-Control's web views (firmware 2.14+), see checkWebview
+let remotePages = null; // what those web views show (remotepages.js)
 let cache = null; // last GET /cfg result
 let pollTimer = null;
 let returnTimer = null;
@@ -364,6 +366,12 @@ const selfApi = {
   get keys() { return [...Object.keys(SELECTS), ...Object.keys(SWITCHES), ...(extras?.sliders || []).map((s) => "slider:" + s.id)]; },
   // "Go to page" step: activity null = the one on screen
   // "Show on a display" step: messages one after another on a display sensor
+  // "Show on the remote" step (firmware 2.14+): pops one of this integration's web views up
+  async show(a) {
+    if (!remotePages) throw new Error("remote pages not ready");
+    if (!webviewEntities.length) throw new Error("the remote can't show web views (it needs firmware 2.14 or newer)");
+    return remotePages.show(a);
+  },
   display(id, messages, secs) {
     if (!displays) throw new Error("displays not ready");
     return displays.showMessages(id, messages, secs);
@@ -691,7 +699,7 @@ function registerEntities() {
   for (const e of Object.values(controlEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
-  if (webviewEntity) api.addAvailableEntity(webviewEntity);
+  for (const e of webviewEntities) api.addAvailableEntity(e);
   syncConfiguredEntities();
 }
 
@@ -702,31 +710,31 @@ function registerEntities() {
 // it contains a web view. Its "Open" command is run by the remote's own screen, so a Smart Control, trigger or
 // key can bring the page up on top of whatever is showing.
 // ---------------------------------------------------------------------------------------------
-const WEBVIEW_ID = "webview_panel";
-function makeWebview() {
+function makeWebview(pg) {
   const base = publicBase();
   if (!base) return null;
-  return new uc.Entity(WEBVIEW_ID, { en: "Remote Self-Control" }, "webview", {
+  return new uc.Entity(pg.id, { en: pg.name }, "webview", {
     attributes: { state: "ON" },
     options: {
-      url: `${base}/remote/`,
+      url: `${base}${pg.path}`,
       auth: { type: "bearer", token: panelToken(api.getConfigDirPath()) },
       background_color: "#000000",
       device_api: true,
-      reload_interval: 0
+      reload_interval: 0,
+      ...(pg.buttons ? { buttons: pg.buttons } : {})
     }
   });
 }
-/** Offers the web view once the remote says it can show one (firmware 2.14+); takes it away on older firmware. */
+/** Offers the web views once the remote says it can show them (firmware 2.14+); takes them away on older firmware. */
 async function checkWebview() {
   if (!core) return;
   let os = "";
   try { os = String((await core.get("/pub/version"))?.os || ""); } catch { return; }
   const can = fwAtLeast(os, "2.14.0") && process.env.UC_SELF_NO_WEBVIEW !== "1";
-  if (can === !!webviewEntity && os === webviewFw) return;
+  if (can === webviewEntities.length > 0 && os === webviewFw) return;
   webviewFw = os;
-  webviewEntity = can ? makeWebview() : null;
-  log(can ? (webviewEntity ? `web view offered (firmware ${os}): ${webviewEntity.options.url}` : "web view: no address for this hub (set UC_SELF_PUBLIC_URL)") : `firmware ${os}: no web view`);
+  webviewEntities = can ? REMOTE_PAGES.map(makeWebview).filter(Boolean) : [];
+  log(can ? (webviewEntities.length ? `web views offered (firmware ${os}): ${webviewEntities.map((e) => e.options.url).join(", ")}` : "web views: no address for this hub (set UC_SELF_PUBLIC_URL)") : `firmware ${os}: no web views`);
   registerEntities();
 }
 
@@ -1686,7 +1694,9 @@ autoWidgets = new AutoWidgets({ getCore: () => core, test: (c, cache) => smart.t
   file: path.join(api.getConfigDirPath(), "autowidgets.json"), log, warn });
 buildAutoWidgetEntities();
 setInterval(() => { if (!standby && core && smart) autoWidgets.refresh(); }, 1000);
+remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
+remotePages.android = androidApps; // the Keyboard page types into these TVs
 buildAndroidEntities();
 // which app is in front on each TV (the widget's title and picture): every 10 s while the remote is awake
 setInterval(() => { if (!standby && connected) androidApps.poll().catch(() => {}); }, 10000);
@@ -1771,6 +1781,7 @@ const webServer = startWebServer({
   pagePath: path.join(HERE, "web", "builder.html"),
   editorPath: path.join(HERE, "web", "editor.html"),
   remotePagePath: path.join(HERE, "web", "remote.html"),
+  remotePages: () => remotePages,
   dataDir: api.getConfigDirPath(),
   onScreen: () => onScreen(),
   androidApi,

@@ -135,6 +135,9 @@ header > div:last-child { flex-direction: row !important; align-items: center !i
 .set-ov { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding: 40px 12px; overflow: auto; z-index: 60; }
 .set-dlg { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 620px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
 .set-dlg h2 { margin: 0; font-size: 19px; }
+.set-dlg { max-height: 92vh; overflow: auto; }
+.rp-box { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.rp-box h3 { margin: 0; font-size: 15px; }
 .set-dlg .path { display: flex; gap: 6px; flex-wrap: wrap; }
 .set-dlg .path input { flex: 1 1 260px; font-family: var(--font-mono); font-size: 13px; }
 .pw-drop { border: 2px dashed var(--line); border-radius: 10px; padding: 14px; text-align: center; color: var(--muted); font-size: 13px; }
@@ -786,6 +789,7 @@ function stepIn(a, A) {
   if (a.stop) return { t: "stop" };
   if (a.page) return { t: "page", act: a.activity ? A[a.activity] || a.activity : "", page: String(a.page) };
   if (a.display) return { t: "display", display: a.display, messages: (a.messages || []).join(" | "), secs: Number(a.secs ?? 1) };
+  if (a.show) return { t: "show", what: a.show, title: a.title || "", text: a.text || "", camera: a.camera || "", buttons: (a.buttons || []).map((b) => ({ label: b.label, run: b.run })) };
   return { t: "raw", json: JSON.stringify(a) };
 }
 function stepOut(s) {
@@ -808,6 +812,7 @@ function stepOut(s) {
     case "stop": return { stop: true };
     case "page": return s.act ? { page: s.page, activity: s.act } : { page: s.page };
     case "display": return { display: s.display, messages: String(s.messages || "").split("|").map((x) => x.trim()).filter(Boolean), secs: Number(s.secs) || 1 };
+    case "show": { const o = { show: s.what }; if (s.what === "alert") { if (s.title) o.title = s.title; if (s.text) o.text = s.text; const bs = (s.buttons || []).filter((b) => b.label && b.run); if (bs.length) o.buttons = bs; } if ((s.what === "alert" || s.what === "camera") && s.camera) o.camera = s.camera; return o; }
     default: try { return JSON.parse(s.json); } catch { return { invalid_json: s.json }; }
   }
 }
@@ -1111,7 +1116,7 @@ function cmdFields(id, step, filter) {
 
 function stepRow(step, list, idx) {
   const id = nid("s");
-  const kinds = [["cmd", "Device command"], ["activity", "Start / stop an activity"], ["run", "Run a Smart Control"], ["self", "This remote's control"], ["display", "Show on a display"], ["delay", "Wait (time)"], ["wait", "Wait until"], ["setvar", "Set memory"], ["save", "Remember remote settings"], ["restore", "Restore remote settings"], ["page", "Go to page"], ["stop", "Stop"], ["raw", "Advanced (JSON)"]];
+  const kinds = [["cmd", "Device command"], ["activity", "Start / stop an activity"], ["run", "Run a Smart Control"], ["self", "This remote's control"], ["display", "Show on a display"], ["show", "Show on the remote"], ["delay", "Wait (time)"], ["wait", "Wait until"], ["setvar", "Set memory"], ["save", "Remember remote settings"], ["restore", "Restore remote settings"], ["page", "Go to page"], ["stop", "Stop"], ["raw", "Advanced (JSON)"]];
   const row = el("div", { class: "line" });
   row.append(select(id + "-k", kinds, step.t, (t) => { list[idx] = newStep(t); notify(true); }, "Step type"));
   if (step.t === "cmd") {
@@ -1152,6 +1157,18 @@ function stepRow(step, list, idx) {
     row.append(select(id + "-ds", ds.length ? ds.map((d) => [d.id, d.name]) : [["", "No displays yet (Icons & Sliders → Displays)"]], step.display, (v) => { step.display = v; notify(false); }, "Display"),
       input(id + "-m", step.messages, (v) => { step.messages = v; notify(false); }, { label: "Messages, separated by |", placeholder: "Ding dong | at the door" }),
       input(id + "-s", step.secs, (v) => { step.secs = Number(v); notify(false); }, { label: "Seconds per message", type: "number", cls: "num" }), el("span", { class: "sep" }, "s each"));
+  } else if (step.t === "show") {
+    row.append(select(id + "-w", [["alert", "An alert"], ["now", "Now playing"], ["camera", "A camera"], ["keys", "The keyboard"], ["panel", "The Remote Self-Control panel"]], step.what, (v) => { step.what = v; notify(true); }, "What to show"));
+    if (step.what === "alert") row.append(input(id + "-ti", step.title, (v) => { step.title = v; notify(false); }, { label: "Title", placeholder: "Washer" }), input(id + "-tx", step.text, (v) => { step.text = v; notify(false); }, { label: "Text", placeholder: "is done" }));
+    if (step.what === "alert" || step.what === "camera") row.append(input(id + "-ca", step.camera, (v) => { step.camera = v.trim(); notify(false); }, { label: "Home Assistant camera (optional)", cls: "mono", placeholder: "camera.front_door" }));
+    if (step.what === "alert") {
+      const opts = (buttons || []).filter((b) => b.id).map((b) => [b.id, b.name || b.id]);
+      step.buttons.forEach((b, i) => row.append(input(id + "-bl" + i, b.label, (v) => { b.label = v; notify(false); }, { label: `Button ${i + 1}`, placeholder: "Lights on" }),
+        select(id + "-br" + i, opts.length ? opts : [["", "No Smart Controls yet"]], b.run, (v) => { b.run = v; notify(false); }, `Button ${i + 1} runs`),
+        el("button", { class: "ghost small", type: "button", on: { click: () => { step.buttons.splice(i, 1); notify(true); } } }, "✕")));
+      if (step.buttons.length < 4) row.append(el("button", { class: "ghost small", type: "button", on: { click: () => { step.buttons.push({ label: "", run: opts[0]?.[0] || "" }); notify(true); } } }, "+ Button"));
+    }
+    row.append(el("span", { class: "hint" }, "Opens it full screen on the remote (Remote firmware 2.14+; add the web views to the remote first)."));
   } else if (step.t === "raw") {
     row.append(el("textarea", { id: id + "-j", "aria-label": "Step JSON", on: { input: (e) => { step.json = e.target.value; notify(false); } } }, step.json || "{}"));
   }
@@ -1187,7 +1204,8 @@ function newStep(t) {
     page: { t, act: "", page: "#1" },
     activity: { t, act: CAT.activities[0]?.id || "", on: false },
     run: { t, id: (buttons || [])[0]?.id || "" },
-    display: { t, display: DISP?.displays?.[0]?.id || "", messages: "Ding dong | at the door", secs: 1 }
+    display: { t, display: DISP?.displays?.[0]?.id || "", messages: "Ding dong | at the door", secs: 1 },
+    show: { t, what: "alert", title: "Ding dong", text: "Someone is at the door", camera: "", buttons: [] }
   }[t];
 }
 
@@ -1363,6 +1381,7 @@ function describeStep(s) {
     case "delay": return `wait ${s.ms} ms`;
     case "wait": return `wait until ${devName(s.ent)} ${OPS[s.op] || s.op} ${s.val}`;
     case "display": return `show on ${DISP?.displays?.find((d) => d.id === s.display)?.name || s.display}: ${s.messages}`;
+    case "show": return s.what === "alert" ? `show "${s.title || s.text}" on the remote` : `open ${{ now: "Now playing", camera: "the camera", keys: "the keyboard", panel: "the panel" }[s.what]} on the remote`;
     case "setvar": return `memory ${s.name} = ${s.to}`;
     case "save": return `remember settings`;
     case "restore": return `restore settings`;
@@ -3795,6 +3814,30 @@ const FUS = {
   when(at) { return at ? new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""; },
 };
 
+/** ⚙ Settings › Remote pages: the web views Remote Self-Control shows on the remote (firmware 2.14+), and Home Assistant for the Camera page. */
+function remotePagesBox() {
+  const box = el("div", { class: "rp-box" }, el("h3", {}, "Remote pages (web views)"), el("p", { class: "hint" }, "Loading…"));
+  api("GET", "/api/remote-pages").then((r) => {
+    if (!r.ok) { box.replaceChildren(el("h3", {}, "Remote pages (web views)"), el("p", { class: "hint" }, "Not in this build.")); return; }
+    const d = r.data;
+    const st = el("p", { class: "hint", role: "status" });
+    const url = el("input", { type: "text", value: d.ha.url, placeholder: "http://homeassistant.local:8123", "aria-label": "Home Assistant address", style: "width:100%" });
+    const tok = el("input", { type: "password", placeholder: d.ha.token ? "a token is set (paste a new one to change it)" : "long-lived access token", autocomplete: "off", "aria-label": "Home Assistant token", style: "width:100%" });
+    const post = async (body, ok) => { st.textContent = "…"; const x = await api("POST", "/api/remote-pages", body); st.textContent = x.ok ? ok(x.data) : x.error || x.data?.error || "didn't work"; if (x.ok && x.data.ha) { d.ha = x.data.ha; tok.value = ""; tok.placeholder = d.ha.token ? "a token is set (paste a new one to change it)" : "long-lived access token"; } };
+    box.replaceChildren(el("h3", {}, "Remote pages (web views)"),
+      el("p", { class: "hint" }, `With Remote firmware 2.14 or newer, Remote Self-Control offers ${d.pages.length} web views: ${d.pages.map((p) => p.name).join(", ")}. Add them on the remote (Integrations → Remote Self-Control → add entities), then put them on a key, a page or the home screen, or pop one up with the step "Show on the remote" in a Smart Control or a trigger.`),
+      el("label", { class: "hint" }, "Home Assistant address (for the Camera page and camera pictures in alerts)"), url,
+      el("label", { class: "hint" }, "Home Assistant token: in Home Assistant, your profile → Security → Long-lived access tokens → Create token. It's kept on the hub and never shown again."), tok,
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "small", on: { click: () => post({ url: url.value, token: tok.value }, () => "Saved.") } }, "Save Home Assistant"),
+        d.ha.token ? el("button", { type: "button", class: "small", on: { click: () => post({ clearToken: true }, () => "Token removed.") } }, "Remove the token") : "",
+        el("button", { type: "button", class: "small", on: { click: () => post({ test: "cameras" }, (x) => x.cameras.length ? `Cameras: ${x.cameras.map((c) => `${c.name} (${c.id})`).join(", ")}` : "Home Assistant has no cameras.") } }, "Find cameras"),
+        el("button", { type: "button", class: "small", on: { click: () => post({ test: "alert" }, (x) => x.summary) } }, "Show a test alert")),
+      el("p", { class: "hint" }, d.android.length ? `Keyboard types into: ${d.android.map((a) => a.name).join(", ")}.` : "Keyboard: add your Android TV in Android TV apps first (network debugging)."),
+      st);
+  });
+  return box;
+}
 /** ⚙ Settings: the Image_Fusionner folder. */
 function openSettings() {
   document.querySelector(".set-ov")?.remove();
@@ -3814,6 +3857,7 @@ function openSettings() {
       el("div", { class: "path" }, pathIn, el("label", { class: "btn small", style: "cursor:pointer" }, "Browse…", dir)),
       el("p", { class: "hint" }, "The folder Image Fusionner runs from (it isn't installed; the one with Start GUI.cmd, Grid_layout and Output_Images). Browse… reads the tiles of the layouts in Grid_layout into this browser; the Pictures window's Reload tiles reads them again after a render, adding new layouts and dropping deleted ones. Only this folder is read: changing it drops the tiles read from the old one. Leave it empty to hide Image Fusionner."),
       status,
+      remotePagesBox(),
       el("div", { class: "row", style: "justify-content:flex-end" },
         el("button", { type: "button", on: { click: close } }, "Cancel"),
         el("button", { type: "button", class: "primary", on: { click: async () => {
