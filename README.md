@@ -17,7 +17,7 @@ Everything runs on the remote and is set up in a browser page the integration se
 
 - [Features](#features)
   - [Page Editor](#page-editor): [activities and pages](#activities-and-pages) · [start and stop, with a guided setup](#start-and-stop-with-a-guided-setup) · [activity groups](#activity-groups) · [home screen](#home-screen) · [macros](#macros) · [devices, integrations and app links](#devices-integrations-and-app-links) · [themes](#themes) · [safe saving](#safe-saving)
-  - [Smart Controls](#smart-controls) · [State icons](#state-icons) · [Sliders, quick menus and level pictures](#sliders-quick-menus-and-level-pictures) · [Controls](#controls) · [Return ↩ and page jumps](#return--and-page-jumps) · [Smart Launchers](#smart-launchers) · [Triggers](#triggers) · [Displays](#displays) · [Auto Widgets](#auto-widgets) · [Android apps](#android-apps) · [Guided tours](#guided-tours) · [Statistics](#statistics) · [Image Fusionner tiles](#image-fusionner-tiles) · [The remote's own settings](#the-remotes-own-settings) · [Device states](#device-states) · [Backup, restore and Integration Manager](#backup-restore-and-integration-manager)
+  - [Remote pages (web views)](#remote-pages-web-views) · [Smart Controls](#smart-controls) · [State icons](#state-icons) · [Sliders, quick menus and level pictures](#sliders-quick-menus-and-level-pictures) · [Controls](#controls) · [Return ↩ and page jumps](#return--and-page-jumps) · [Smart Launchers](#smart-launchers) · [Triggers](#triggers) · [Displays](#displays) · [Auto Widgets](#auto-widgets) · [Android apps](#android-apps) · [Guided tours](#guided-tours) · [Statistics](#statistics) · [Image Fusionner tiles](#image-fusionner-tiles) · [The remote's own settings](#the-remotes-own-settings) · [Device states](#device-states) · [Backup, restore and Integration Manager](#backup-restore-and-integration-manager)
 - [Install](#install)
 - [The builder](#the-builder) · [Entities](#entities) · [Rules reference](#rules-reference)
 - [Security](#security) · [Configuration](#configuration) · [Logs and removal](#logs-and-removal) · [Development](#development) · [Changes](#changes) · [Support](#support)
@@ -31,7 +31,8 @@ The builder's first tab shows your Remote 3 or Remote Two (picked from the remot
 #### Activities and pages
 
 - **Drag and drop.** The **Pictures** window sits beside the remote, as tall as it, with as many pictures per row as the page has columns; long lists scroll inside it. Pick **Icons on the remote**, **Built-in icons** (the remote's own, drawn as on the remote), **Channel icons**, **Level pictures & state icons** (the ones this integration made) or **Local folder** (pictures on your computer, shrunk and uploaded when you save).
-- **Widgets:** text button, sensor, select, media widget and number pad.
+- **Widgets:** text button, sensor, select, media widget and number pad. With Remote firmware 2.14 or newer also **slider** (volume, brightness, colour temperature, a blind's position, a thermostat or a number: look, sends while dragging or on release, lowest / highest, colour, fill), **number** (as a slider or − value +) and **web view** (a web page on the page, at least 3 × 3, one per activity).
+- **Page backgrounds** (Remote firmware 2.14+): **🖼 Background…** on the page bar puts a picture behind a page's buttons, or behind every page of the activity: one of the remote's pictures or one from your computer (made the screen's size), fill / fit / original size, which part to keep, and how much to darken it.
 - **What it does:** click a button and pick a device (the activity's own come first), then its command, or search with a few words (*shield movies*). **Custom value** sends a typed value such as an app link; **Not added yet** adds a device your integrations offer straight from there.
 - **Entities (Activities ▾ → Entities):** what the activity includes, grouped by kind. **＋ Add entity** adds anything on the remote (sensors too, which the web configurator can't add to an activity) or something your integrations offer that is **not added yet** (added to the remote right away). **✕** takes one out; entities in use on a page, key, the touch slider or a step can't be taken out. Entities the remote **no longer has** are shown in red with **Clean up**, which takes them out together with the page items, keys and steps that use them (it lists them and asks first).
 - **Physical keys and the touch slider:** click them on the drawing to set short and long presses. The touch slider can point at any device with a volume, brightness or position: one in the activity, another one on the remote (added to the activity when you save), or one that is **not added yet** (added to the remote when you pick it).
@@ -95,6 +96,18 @@ A **Theme** picker for the whole builder: Automatic, Desktop, Dark mode, Remote 
 - If a picture from your computer can't be uploaded, nothing is saved.
 - Activities made by an integration, and Smart Launcher copies, are locked (🔒).
 - The editor reaches the remote only through the builder's login, and only for what it needs: API keys, system commands (reboot, update, power), the remote's settings and deleting whole collections are refused.
+
+### Remote pages (web views)
+
+With Remote firmware 2.14 or newer the remote can show web pages, and Remote Self-Control offers five, made for the remote's screen and D-pad and served by the hub. Add them on the remote (**Integrations → Remote Self-Control → add entities**), then put them on a key, a page or the home screen, or pop one up full screen with the step **Show on the remote** in a Smart Control or a trigger. The remote's BACK key closes them.
+
+- **Remote Self-Control:** your Smart Controls as big buttons and your triggers with on / off switches, the time and the battery.
+- **Now playing:** artwork, title, progress (tap to jump), ⏮ ⏯ ⏭ and volume for what's playing in the activity on screen (Plex, Jellyfin, Emby, Android TV…), or anywhere. Volume uses the activity's own volume keys, so an IR receiver works too, and the remote's volume and ⏯ keys keep working while it's open.
+- **Camera:** a Home Assistant camera, refreshed every second; ◀ ▶ switch cameras. Set Home Assistant's address and a long-lived access token in the builder's **⚙ Settings → Remote pages**.
+- **Keyboard:** types into an Android TV as you type (it uses the [Android apps](#android-apps) connection): Backspace, Clear and Search.
+- **Alerts:** what **Show on the remote** showed: a title, a text, an optional live camera picture and up to 4 buttons that run Smart Controls. E.g. a doorbell trigger shows "Someone is at the door" with the front-door camera and **Porch light on**.
+
+On older firmware none of this is offered or sent.
 
 ### Smart Controls
 
@@ -332,6 +345,7 @@ Tips:
 | Start / stop an activity | `{ "cmd": "activity.on", "entity": "<activity id>" }`, `{ "cmd": "activity.off", "entity": "<activity id>" }` |
 | Run a Smart Control | `{ "run": "smart_night_mode" }` |
 | Go to page | `{ "page": "Apps" }` (activity on screen; a name, page id or `"#2"`), `{ "page": "Apps", "activity": "<activity id>" }` |
+| Show on the remote (firmware 2.14+) | `{ "show": "alert", "title": "Washer", "text": "is done", "camera": "camera.laundry", "buttons": [{ "label": "OK", "run": "smart_x" }] }`; `"show"` can also be `"now"`, `"camera"` (with `"camera"`), `"keys"` or `"panel"` |
 | Stop | `{ "stop": true }` |
 
 For lists, `option` can also be `next` / `previous` (wraps around) or `up` / `down` (stops at the ends). The short form `{ "id", "name", "if", "do", "else" }` works too. Limits: 60 smart controls, 12 branches each, 24 steps per branch, pauses and waits up to 60 s; 60 state icons watching up to 25 devices; 30 sliders, quick menus (30 choices each) and Controls. A press while the same control is still running is ignored.
@@ -342,6 +356,7 @@ For lists, `option` can also be `next` / `previous` (wraps around) or `up` / `do
 - After 5 wrong PINs from one address, logins are blocked for 5 minutes.
 - The builder is plain HTTP on your local network, like the web configurator itself. Don't forward port 10123 to the internet.
 - The **Page Editor** reaches the remote's API through the builder (same login). It only lets through what the editor needs: activities, activity groups, macros, the home screen, pictures, entities and integrations. API keys, system commands (reboot, update, power), the remote's settings and deleting whole collections are refused. Its remote backups stay on the remote (newest two).
+- The **remote pages** (web views) answer only the remote's web view, which sends a key the integration made (kept in `remote-panel.json`, readable only by the integration), or a browser logged in to the builder. The Home Assistant token for cameras is kept in `homeassistant.json` (readable only by the integration), never shown again and never in backups; use a token of a Home Assistant user that only needs to see the cameras.
 - The integration holds an admin API key for the remote. Removing the integration does not revoke it: list keys with `GET /api/auth/api_keys` and delete with `DELETE /api/auth/api_keys/{id}`.
 
 ## Configuration
@@ -351,6 +366,7 @@ For lists, `option` can also be `next` / `previous` (wraps around) or `up` / `do
 | `UC_SELF_BUILDER_PORT` | `10123` | Port of the builder page |
 | `UC_SELF_RETURN_POLL_MS` | `2000` | How often activity states (↩ button), state-icon devices, slider values and menu conditions are read |
 | `UC_SELF_SLIDER_HOLD_MS` | `3000` | After you move a slider, device reports are ignored this long so a slow device can't jump it back |
+| `UC_SELF_NO_WEBVIEW` | (unset) | `1` = don't offer the remote pages (web views) even on firmware 2.14+ |
 
 Files in the integration's config folder: `self_control.json` (address + API key), `smart_rules.json` (your rules; absent = defaults), `smart_vars.json` (remembered values), `return.json` (↩ settings and activity history), `state_icons.json` (state icons and each button's default look), `sliders_menus.json` (sliders, quick menus and their last values), `controls.json` (Controls), `states_seen.json` (values seen in the device states panel). The Page Editor adds `app_links.json` (Android TV app links, from before 1.5.0); Android apps keeps `android_apps.json` (TVs and your app choices) and `android_key.json` (the integration's adb key, never in backups) and keeps its remote backups on the remote (the newest two). The builder's **Backup** saves all of these except the login and the caches.
 
@@ -423,6 +439,7 @@ A **trigger** (Triggers tab, saved in `triggers.json`) uses the same conditions 
 
 ## Changes
 
+- **1.6.1:** Ready for Remote firmware **2.14**. Home group background pictures are now made 480 × 275 (2.14 refuses the old 275 × 480). On 2.14 and newer: **[remote pages](#remote-pages-web-views)**, five web pages for the remote's screen (Remote Self-Control panel, Now playing, Camera, Keyboard, Alerts), and the step **Show on the remote** that pops one up from a Smart Control or a trigger; in the Page Editor **page backgrounds** and the **slider**, **number** and **web view** widgets. Nothing new is offered or sent to older firmware.
 - **1.6.0:** **[Triggers](#triggers)** (new tab): when a device changes (turns on or off, switches input, any value it reports), run steps by itself, with an optional wait and extra conditions: e.g. the TV turning off ends Movie night. They keep working while the remote sleeps; each shows **Heard lately** (why it ran or not), expands / minimises, and has a guided tour. Steps can now also **start / stop an activity** and **run a Smart Control** (in Smart Controls and quick menus too). Triggers are included in backups.
 - **1.5.2:** Android apps: no apps page maker and no picture picker (Browse still shows a matching picture where one exists). The apps entity is added to activities by hand, and **Change apps** adds or removes apps on it later. (1.5.1 was a test build with an Add-to-activity button, now gone.)
 - **1.5.0:** **[Android apps](#android-apps)** (Page Editor › Devices & integrations): a built-in adb client that connects to an Android TV over network debugging, scans its apps, and adds one **apps media player** per TV with your picked apps as inputs, their pictures, the app in front on its widget, and a **Browse** screen with Favorites, Recently used, All apps, your folders and search. **Make an apps page** puts the widget and a button per app on an activity page. The old App links card is gone (Android stopped opening apps by link); Android TV integrations point to Android apps instead.
