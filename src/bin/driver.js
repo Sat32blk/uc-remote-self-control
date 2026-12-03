@@ -841,13 +841,14 @@ function buildControlEntities() {
 const AREA_SLIDERS = "Remote Sliders & Menus";
 const extraEntities = {};
 
-// Smart Layouts on the remote: one select per Smart Layout, "Change Smart Layout: <name>", to jump to a layout
+// Smart Layouts on the remote: one select per Smart Layout, named after its default activity, with a choice
+// per layout ("Watch TV", "Watch TV - Roku", …): it shows which is active, and picking one starts it
 const layoutEntities = {};
 function buildLayoutEntities() {
   for (const k of Object.keys(layoutEntities)) delete layoutEntities[k];
   for (const set of smartLayouts?.sets || []) {
     const id = SmartLayouts.entityId(set.id);
-    layoutEntities[id] = new uc.Select(id, { en: `Change Smart Layout: ${set.cfg.name}` }, {
+    layoutEntities[id] = new uc.Select(id, { en: smartLayouts.entityName(set) }, {
       area: "Remote Smart Layouts",
       attributes: smartLayouts.entityAttrs(set),
       cmdHandler: traced(id, async (entity, rawCmd, params) => {
