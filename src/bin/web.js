@@ -156,7 +156,7 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   return { devices, activities, own };
 }
 
-export function startWebServer({ androidApi, remotePagePath = null, remotePages = () => null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
+export function startWebServer({ androidApi, remotePagePath = null, remotePages = () => null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, layoutsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
   /** Everything set up here as one backup; withPictures = include the custom pictures (base64). */
   async function buildBackup(withPictures) {
     const core = getCore();
@@ -581,6 +581,22 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
       try { send(res, 200, (await androidApi[k === "apps" ? "setApps" : k](body)) ?? { ok: true }); }
       catch (e) { send(res, e.code && e.code >= 400 && e.code < 600 ? e.code : 400, { error: e.message, code: typeof e.code === "string" ? e.code : undefined }); }
     }])),
+    "GET /api/layouts": async (req, res) => {
+      if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
+      try { send(res, 200, await layoutsApi.get(/[?&]fresh=1/.test(req.url))); } catch (e) { send(res, 502, { error: e.message }); }
+    },
+    "GET /api/layouts/status": async (req, res) => {
+      if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
+      send(res, 200, layoutsApi.status());
+    },
+    "POST /api/layouts": async (req, res) => {
+      if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
+      try { const r = await layoutsApi.save(await readJson(req)); send(res, r.ok ? 200 : 422, r); } catch (e) { send(res, 502, { ok: false, errors: [e.message] }); }
+    },
+    "POST /api/layouts/restore": async (req, res) => {
+      if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
+      try { const r = await layoutsApi.restore(); send(res, r.ok ? 200 : 502, r); } catch (e) { send(res, 502, { ok: false, error: e.message }); }
+    },
     "GET /api/autowidgets": async (req, res) => {
       if (!autoWidgetsApi) return send(res, 404, { error: "Auto Widgets aren't in this build." });
       try { send(res, 200, await autoWidgetsApi.get(/[?&]fresh=1/.test(req.url))); } catch (e) { send(res, 502, { error: e.message }); }

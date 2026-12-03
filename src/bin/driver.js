@@ -28,6 +28,7 @@ import { isReturnItem } from "./returnbtn.js";
 import { spotsOf } from "./stateicons.js";
 import { Displays, validateDisplays } from "./displays.js";
 import { AutoWidgets, validateAutoWidgets, MEDIA_FEATURES } from "./autowidgets.js";
+import { SmartLayouts, validateLayouts } from "./layouts.js";
 import { AndroidApps, AA_FEATURES } from "./androidapps.js";
 import { readJson, writeText, readText, exists as fileExists, remove as removeFile } from "./safefile.js";
 import { pctTo255, toPct, hsToRgb, rgbToHs, settingsTables } from "./settings.js";
@@ -569,6 +570,7 @@ function displayEntityEvent(id, attrs) {
 const AREA_AUTO = "Remote Auto Widgets";
 const OWN_PREFIX = "self_control.main";
 let autoWidgets = null;
+let smartLayouts = null; // Smart Layouts: the default activity becomes another one (see layouts.js)
 const awEntities = {};
 function buildAutoWidgetEntities() {
   for (const k of Object.keys(awEntities)) delete awEntities[k];
@@ -1260,7 +1262,7 @@ function syncCoreEvents() {
     if (!coreEvents) coreEvents = new CoreEvents({ address: config.address, apiKey: config.apiKey, log, warn,
       onChange: (id, attrs) => { core?.entityEvent(id, attrs); triggers?.event(id, attrs); },
       onOpen: () => { core?.clearEntities(); triggers?.reconnected().catch((e) => warn("triggers:", e.message)); },
-      onEntity: (id, attrs) => { displayEntityEvent(id, attrs); autoWidgets?.event(id, attrs); },
+      onEntity: (id, attrs) => { displayEntityEvent(id, attrs); autoWidgets?.event(id, attrs); smartLayouts?.event(id); },
       onActivity: (id) => {
         screenActivity = id;
         displays?.activityStarted(id);
@@ -1270,6 +1272,7 @@ function syncCoreEvents() {
       },
       onActivityOff: (id) => {
         if (onScreen() === id) screenActivity = null;
+        smartLayouts?.activityOff(id);
         pageJumper?.settle(id).catch((e) => warn("pages:", e.message));
       } });
     coreEvents.start();
@@ -1694,6 +1697,10 @@ autoWidgets = new AutoWidgets({ getCore: () => core, test: (c, cache) => smart.t
   file: path.join(api.getConfigDirPath(), "autowidgets.json"), log, warn });
 buildAutoWidgetEntities();
 setInterval(() => { if (!standby && core && smart) autoWidgets.refresh(); }, 1000);
+smartLayouts = new SmartLayouts({ getCore: () => core, test: (c, cache) => smart.test(c, cache), file: path.join(api.getConfigDirPath(), "layouts.json"),
+  canBg: () => fwAtLeast(webviewFw, "2.14.0"),
+  busy: (act) => (autoWidgets.bases[act] ? "the default activity has Auto Widget spots, which rewrite its page too; remove them or pick another activity" : null), log, warn });
+setInterval(() => { if (!standby && core && smart && (smartLayouts.enabled || smartLayouts.current || smartLayouts.swapping !== null)) smartLayouts.refresh(); }, 1000);
 remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
 remotePages.android = androidApps; // the Keyboard page types into these TVs
@@ -1901,6 +1908,21 @@ const webServer = startWebServer({
       log(`start pages saved: ${starts.map((s) => s.name || s.activity).join(", ") || "none"}`);
     },
     go: (activity, page) => pageJumper.goTo(activity || null, page)
+  },
+  layoutsApi: {
+    get: async (fresh) => ({ ...smartLayouts.view(), activities: (await awActivities(fresh)).map((a) => ({ id: a.id, name: a.name, pages: a.pages.length })) }),
+    status: () => smartLayouts.view(),
+    save: async (body) => {
+      const v = validateLayouts(body);
+      if (v.cfg.rules.length) v.cfg.rules.forEach((r, i) => vCond(r.if, r.name || `layout ${i + 1}`, v.errors, { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) }));
+      if (v.errors.length) return { ok: false, errors: [...new Set(v.errors)] };
+      const r = await smartLayouts.replace(v.cfg);
+      syncCoreEvents();
+      if (r.errors.length) return { ok: false, errors: r.errors, notes: r.notes, ...smartLayouts.view() };
+      log(`smart layouts saved: ${v.cfg.rules.length} layout(s) on ${v.cfg.stage || "nothing"}`);
+      return { ok: true, errors: [], notes: r.notes, ...smartLayouts.view() };
+    },
+    restore: () => smartLayouts.restore()
   },
   triggersApi: {
     get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive(), standby }),

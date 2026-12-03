@@ -277,6 +277,10 @@ body.tour-paused .secbar { position: sticky; top: 8px; z-index: 60; box-shadow: 
 .awbody > * { min-width: 0; }
 .awright { display: flex; flex-direction: column; gap: 6px; }
 .branch.awlive { box-shadow: 0 0 0 2px var(--ok) inset; }
+.lyrule .branch-head input { flex: 1; min-width: 140px; }
+.lylive { border-left: 4px solid var(--accent, #4a9eff); }
+.lylive.on { border-left-color: var(--ok); }
+.lyhist { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
 .awok { color: var(--ok); font-weight: 700; font-size: 12px; } .awno { color: var(--muted); font-size: 12px; }
 .awthen { background: var(--panel); }
 .awthen select { max-width: 100%; }
@@ -661,6 +665,8 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
 
   <section class="pane split" id="launch-app" hidden aria-label="Launchers">
     <div class="pane-main">
+    <div id="ly-root" data-sec="layouts"></div>
+    <div data-sec="launch">
     <p class="hint">A launcher is one button that opens the activity your conditions pick: e.g. <i>if the Shield is on → Watch ShieldTV, otherwise → Watch RokuTV</i>. Optionally it runs extra steps after that activity starts. <b>Beta:</b> it creates activities on your remote; make a backup in the web configurator first.</p>
     <div id="launch-list" class="lines"></div>
     <div class="row"><button class="small" id="launch-add" type="button">+ Add a launcher</button><button class="primary" id="launch-save" type="button" hidden>Save launchers</button><button class="small ghost" id="launch-scan" type="button">Look for launcher buttons again</button><span class="status" id="launch-status" role="status"></span></div>
@@ -672,6 +678,7 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
       <p class="note"><b>Edit the original activity, not the copy:</b> the copies follow their original within about a minute (pages, buttons, devices and the start sequence). ↩, start pages, state icons and Controls treat a copy as its original. The copies are in the same activity groups as their original, so switching between them doesn't turn devices off and on.</p>
       <p class="note"><b>Buttons:</b> add one here (page button, physical button or home screen), or in the web configurator pick one of the launcher's copies as the activity to start; the integration finds those and keeps them pointed right. A button on a page of the activity on screen is re-pointed when you leave that activity (changing a page you're looking at would jump to page 1). Physical buttons and home tiles change at once.</p>
     </details>
+    </div>
     </div>
     <aside class="pane-side" aria-label="Device states">
       <details open class="panel states-panel" id="states-launch" data-where="launch">
@@ -720,7 +727,7 @@ let CAT = { devices: [], activities: [], controls: {}, settings: {} };
 let DEV = {};           // id -> device
 let buttons = [];       // editor model
 let saved = "";         // JSON of the last saved rules, for dirty tracking
-let notify = (r) => { if (AW && CUR_TAB === "icons" && secOf("icons") === "auto") { awChanged(r); return; } if (r) { render(); if (iconsLoaded) renderIcons(); if (STARTS) renderStarts(); if (LAUNCH) renderLaunchers(); if (TRIG) renderTriggers(); } else { if (LAUNCH) launchDirty(); if (TRIG) trigDirty(); } }; // change hook used by the shared step/condition rows
+let notify = (r) => { if (AW && CUR_TAB === "icons" && secOf("icons") === "auto") { awChanged(r); return; } if (LY && CUR_TAB === "launch" && secOf("launch") === "layouts") { if (r) renderLY(); else lyDirtyBar(); return; } if (r) { render(); if (iconsLoaded) renderIcons(); if (STARTS) renderStarts(); if (LAUNCH) renderLaunchers(); if (TRIG) renderTriggers(); } else { if (LAUNCH) launchDirty(); if (TRIG) trigDirty(); } }; // change hook used by the shared step/condition rows
 let LAUNCH = null; // launchers being edited (Smart Launchers tab)
 let STARTS = null; // start-page rules being edited (Return & Pages tab)
 let TRIG = null; // triggers being edited (Triggers tab)
@@ -4575,6 +4582,128 @@ setInterval(async () => {
 $("#disp-add").addEventListener("click", () => dspCreate(null));
 $("#disp-tmpl").addEventListener("change", (e) => { const v = e.target.value; e.target.value = ""; if (v) dspCreate(v); });
 
+// ---- Smart Layouts (Smart Launchers › Smart Layouts) ----------------------------
+// One default activity stays on screen and takes the screen and buttons of another one-page activity when a
+// rule matches (the remote only opens an activity's screen for a button that starts it). See layouts.js.
+let LY = null, LY_LOADING = null, LY_TIMER = null; // { stage, rename, rules, saved, acts, view, msg }
+const lyIn = (v) => ({ stage: v.stage || "", rename: v.rename !== false,
+  rules: (v.rules || []).map((r) => ({ id: r.id, name: r.name, ...awCondsIn(r.if), from: r.from, mode: r.mode || "controls", turnOff: !!r.turnOff, ends: r.ends || "back" })) });
+function lyOut() {
+  return { stage: LY.stage, rename: LY.rename, rules: LY.rules.map((r) => {
+    const conds = r.conds.map(condOut);
+    return { id: r.id, name: r.name.trim(), if: conds.length === 0 ? true : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, turnOff: r.mode === "devices" && !!r.turnOff, ends: r.ends };
+  }) };
+}
+const lyDirty = () => !!LY && JSON.stringify(lyOut()) !== LY.saved;
+const lyActName = (id) => LY?.acts.find((a) => a.id === id)?.name || actName(id);
+function lyDirtyBar() { const d = $("#ly-dirty"); if (d) d.textContent = lyDirty() ? "Not saved yet." : ""; const b = $("#ly-save"); if (b) b.disabled = !lyDirty(); }
+async function lyLoad(fresh = false) {
+  const r = await api("GET", "/api/layouts" + (fresh ? "?fresh=1" : ""));
+  if (!r.ok) { $("#ly-root").replaceChildren(el("p", { class: "status err" }, r.data.error || "Couldn't load Smart Layouts.")); return; }
+  const msg = LY?.msg || null;
+  LY = { ...lyIn(r.data), saved: "", acts: r.data.activities || [], view: r.data, msg };
+  LY.saved = JSON.stringify(lyOut());
+  renderLY();
+  clearInterval(LY_TIMER);
+  LY_TIMER = setInterval(async () => {
+    if (!LY || CUR_TAB !== "launch" || secOf("launch") !== "layouts" || document.hidden) return;
+    const s = await api("GET", "/api/layouts/status").catch(() => null);
+    if (!s?.ok) return;
+    const before = JSON.stringify([LY.view.current, LY.view.status?.conds, LY.view.status?.at, LY.view.status?.error, LY.view.paused, LY.view.status?.stageOn]);
+    LY.view = s.data;
+    if (JSON.stringify([LY.view.current, LY.view.status?.conds, LY.view.status?.at, LY.view.status?.error, LY.view.paused, LY.view.status?.stageOn]) !== before) lyLive();
+  }, 1500);
+}
+/** The live parts: what's on screen now, and each layout's "matches now". */
+function lyLive() {
+  const box = $("#ly-live"); if (box) box.replaceWith(lyLiveBox());
+  for (const r of LY.rules) { const m = document.querySelector(`#ly-root [data-now="${r.id}"]`); if (m) m.replaceWith(lyNow(r)); }
+}
+function lyNow(r) {
+  const v = LY.view, saved = JSON.parse(LY.saved).rules.find((x) => x.id === r.id);
+  const same = saved && JSON.stringify(saved) === JSON.stringify(lyOut().rules.find((x) => x.id === r.id));
+  if (!same) return el("span", { class: "awno", "data-now": r.id }, "save to see it work");
+  const t = v.status?.conds?.[r.id];
+  if (v.current === r.id) return el("span", { class: "awok", "data-now": r.id }, "● on the screen now");
+  return el("span", { class: t ? "awok" : "awno", "data-now": r.id }, t === undefined ? "" : t ? "✓ matches now" : "✗ not now");
+}
+function lyLiveBox() {
+  const v = LY.view, st = v.status || {};
+  const box = el("section", { class: "card lylive" + (st.stageOn ? " on" : ""), id: "ly-live", "aria-live": "polite" });
+  if (!v.stage) { box.append(el("p", { class: "hint" }, "Not set up yet: pick the default activity and add a layout below, then save.")); return box; }
+  const cur = v.current ? v.rules.find((r) => r.id === v.current)?.name || v.current : "";
+  box.append(el("h2", {}, "Now"),
+    el("p", {}, el("b", {}, v.snap?.name || lyActName(v.stage)), st.stageOn ? " is on" : " is off", " · showing ", el("b", {}, cur || "its own layout"),
+      st.ms != null ? el("span", { class: "awno" }, ` · last change took ${(st.ms / 1000).toFixed(1)} s`) : ""));
+  if (v.paused) box.append(el("p", { class: "awnote warn" }, `Put back by you: no changes until ${v.snap?.name || "the default activity"} is turned off.`));
+  if (st.error) box.append(el("p", { class: "status err" }, st.error));
+  if (st.history?.length) box.append(el("ul", { class: "lyhist" }, ...st.history.map((h) => el("li", {}, `${new Date(h.at).toLocaleTimeString()} → ${h.to}: ${h.why} (${(h.ms / 1000).toFixed(1)} s)`))));
+  if (v.current) box.append(el("div", { class: "row" }, el("button", { type: "button", class: "small", id: "ly-restore", title: "Before you edit the default activity, put its own screen and buttons back", on: { click: async () => {
+    const b = $("#ly-restore"); b.disabled = true; b.textContent = "Putting it back…";
+    const r = await api("POST", "/api/layouts/restore");
+    if (!r.ok) { b.disabled = false; b.textContent = "Put the default layout back"; LY.msg = { err: true, text: r.data.error || "Couldn't put it back." }; renderLY(); return; }
+    const s = await api("GET", "/api/layouts/status"); if (s.ok) LY.view = s.data; lyLive();
+  } } }, "Put the default layout back"), el("span", { class: "hint" }, "Do this before editing the default activity, or your edits are undone when the layout changes.")));
+  return box;
+}
+function lyCard(r, i) {
+  const id = "ly" + i, one = LY.acts.filter((a) => a.pages === 1 && a.id !== LY.stage);
+  const card = el("article", { class: "card lyrule", "aria-label": "Layout " + (r.name || i + 1) });
+  card.append(el("div", { class: "branch-head" }, el("span", { class: "tag" }, i === 0 ? "LAYOUT 1" : `LAYOUT ${i + 1}`),
+    input(id + "-n", r.name, (v) => { r.name = v; lyDirtyBar(); }, { label: "Layout name", placeholder: "Zidoo" }),
+    lyNow(r),
+    el("button", { class: "ghost small", type: "button", disabled: i === 0, title: "Checked earlier (wins when two match)", "aria-label": "Move up", on: { click: () => { LY.rules.splice(i - 1, 0, LY.rules.splice(i, 1)[0]); renderLY(); } } }, "↑"),
+    el("button", { class: "ghost small", type: "button", disabled: i === LY.rules.length - 1, "aria-label": "Move down", on: { click: () => { LY.rules.splice(i + 1, 0, LY.rules.splice(i, 1)[0]); renderLY(); } } }, "↓"),
+    el("button", { class: "ghost small", type: "button", on: { click: () => { LY.rules.splice(i, 1); renderLY(); } } }, "Remove")));
+  const b = el("div", { class: "branch" });
+  b.append(el("div", { class: "branch-head" }, el("span", { class: "tag" }, "WHEN"),
+    r.conds.length > 1 ? select(id + "-j", [["all", "all of these"], ["any", "any of these"]], r.join, (v) => { r.join = v; lyDirtyBar(); }, "Match") : ""),
+    el("div", { class: "lines" }, ...r.conds.map((c, ci) => condRow(c, r.conds, ci))),
+    el("div", { class: "row" }, el("button", { class: "small", type: "button", on: { click: () => { r.conds.push(newCond("device")); renderLY(); } } }, r.conds.length ? "Add condition" : "Add a condition")));
+  card.append(b);
+  card.append(el("div", { class: "fields" },
+    field(id + "-f", "show the screen and buttons of", select(id + "-f", [["", "Pick a one-page activity…"], ...one.map((a) => [a.id, a.name])], r.from, (v) => { r.from = v; if (!r.name.trim()) r.name = lyActName(v).replace(/^Watch\s+/i, ""); renderLY(); }, "Activity to borrow")),
+    field(id + "-m", "Devices", select(id + "-m", [["controls", "Just the screen and buttons"], ["devices", "Screen, buttons and devices"]], r.mode, (v) => { r.mode = v; renderLY(); }, "Devices")),
+    field(id + "-e", "When it stops matching", select(id + "-e", [["back", "go back to the default layout"], ["stay", "keep it until another layout matches"]], r.ends, (v) => { r.ends = v; lyDirtyBar(); }, "When it stops matching"))));
+  if (r.mode === "devices") card.append(el("label", { class: "check", for: id + "-o" }, el("input", { type: "checkbox", id: id + "-o", checked: r.turnOff, on: { change: (e) => { r.turnOff = e.target.checked; lyDirtyBar(); } } }),
+    " and turn off devices only the layout it replaces was using (with that layout's own off steps)"));
+  if (r.mode === "devices") card.append(el("p", { class: "hint" }, "Runs that activity's start sequence, but skips powering on a device that's already on or that the screen it replaces was using, so nothing is power-cycled. Input and other steps run as they are."));
+  return card;
+}
+function renderLY() {
+  const root = $("#ly-root");
+  if (!root) return;
+  if (!LY) { root.replaceChildren(el("p", { class: "hint" }, "Loading your activities…")); return; }
+  const one = LY.acts.filter((a) => a.pages === 1);
+  const stageSel = select("ly-stage", [["", "Pick a one-page activity…"], ...one.map((a) => [a.id, a.name]), ...(LY.stage && !one.some((a) => a.id === LY.stage) ? [[LY.stage, lyActName(LY.stage) + " (now has several pages)"]] : [])], LY.stage, (v) => { LY.stage = v; renderLY(); }, "Default activity");
+  const intro = el("p", { class: "hint" }, "Macros and triggers can't bring another activity on screen: the remote only does that for a button that starts it. Smart Layouts work the other way round: you open one ", el("b", {}, "default activity"), " yourself, and when a layout's condition matches, that activity takes the screen and physical buttons of another one-page activity, in place. ", el("b", {}, "Beta:"), " it rewrites the default activity's page and buttons; it puts them back when nothing matches or when you turn the activity off.");
+  const step1 = el("section", { class: "card awstep" }, el("h2", {}, el("span", { class: "awnum" }, "1"), " The default activity"),
+    el("div", { class: "fields" }, field("ly-stage", "Activity you open (one page)", stageSel), el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")),
+    el("label", { class: "check", for: "ly-rename" }, el("input", { type: "checkbox", id: "ly-rename", checked: LY.rename, on: { change: (e) => { LY.rename = e.target.checked; lyDirtyBar(); } } }), " Show the layout's name next to the activity's name at the top of the screen (e.g. “Living room · Zidoo”)"),
+    el("p", { class: "hint" }, "Only one-page activities are offered: on an activity with several pages any change jumps the remote back to page 1."));
+  const step2 = el("section", { class: "card awstep" }, el("h2", {}, el("span", { class: "awnum" }, "2"), " Layouts"),
+    el("p", { class: "hint" }, "Checked top to bottom: the first one that matches is shown. When none matches, the default activity's own screen and buttons are shown."),
+    ...LY.rules.map(lyCard),
+    LY.rules.length < 12 ? el("div", { class: "row" }, el("button", { type: "button", class: LY.rules.length ? "small" : "primary", disabled: !LY.stage, on: { click: () => { LY.rules.push({ id: "ly_" + Date.now().toString(36), name: "", join: "all", conds: [newCond("device")], from: "", mode: "controls", turnOff: false, ends: "back" }); renderLY(); } } }, "+ Add a layout"), !LY.stage ? el("span", { class: "hint" }, "Pick the default activity first.") : "") : "");
+  const bar = el("div", { class: "row awsavebar" }, el("button", { type: "button", class: "primary", id: "ly-save", on: { click: lySave } }, "Save Smart Layouts"),
+    el("span", { class: "status", id: "ly-dirty" }), el("span", { class: "status" + (LY.msg?.err ? " err" : LY.msg ? " ok" : ""), role: "status", id: "ly-msg" }, LY.msg?.text || ""));
+  const errs = LY.msg?.list?.length ? el("ul", { class: "errors" }, ...LY.msg.list.map((x) => el("li", {}, x))) : "";
+  root.replaceChildren(intro, lyLiveBox(), step1, step2, bar, errs);
+  lyDirtyBar();
+}
+async function lySave() {
+  const out = lyOut();
+  if (out.rules.some((r) => !r.name)) { LY.msg = { err: true, text: "Give every layout a name." }; renderLY(); return; }
+  if (out.rules.some((r) => !r.from)) { LY.msg = { err: true, text: "Pick the activity for every layout." }; renderLY(); return; }
+  $("#ly-save").disabled = true; $("#ly-msg").className = "status"; $("#ly-msg").textContent = "Saving… (reads the activities and adds their devices to the default activity)";
+  const r = await api("POST", "/api/layouts", out);
+  if (!r.ok) { LY.msg = { err: true, text: "Not saved:", list: r.data.errors || [r.data.error] }; renderLY(); return; }
+  LY.msg = { err: false, text: "Saved." + (r.data.notes?.length ? " " + r.data.notes.join("; ") + "." : "") };
+  LY.view = r.data;
+  LY.saved = JSON.stringify(lyOut());
+  renderLY();
+}
+
 // ---- Auto Widgets (Icons & Sliders › Auto Widgets) ---------------------------
 // One-page activity: widget spots place the devices' real widgets by rules. Several pages: Smart widgets
 // (this integration's entities) stay put and show whichever device the rules pick. See autowidgets.js.
@@ -5302,7 +5431,7 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft" && !e.target.closest?.("input, select, textarea")) tourGo(-1);
 });
 
-const SECS = { stats: [["overview", "Overview"], ["acts", "Activities"], ["battery", "Battery"], ["data", "Data"]], smart: [["smart", "Smart controls"], ["menu", "Quick menus"]], icons: [["icon", "State icons"], ["slider", "Sliders"], ["display", "Displays"], ["auto", "Auto Widgets"]], ret: [["ret", "↩ buttons"], ["starts", "Start pages"]], ctl: [["ctl", "Controls"], ["set", "Settings"]], launch: [["launch", "Launchers"]], trig: [["trig", "Triggers"]] };
+const SECS = { stats: [["overview", "Overview"], ["acts", "Activities"], ["battery", "Battery"], ["data", "Data"]], smart: [["smart", "Smart controls"], ["menu", "Quick menus"]], icons: [["icon", "State icons"], ["slider", "Sliders"], ["display", "Displays"], ["auto", "Auto Widgets"]], ret: [["ret", "↩ buttons"], ["starts", "Start pages"]], ctl: [["ctl", "Controls"], ["set", "Settings"]], launch: [["launch", "Launchers"], ["layouts", "Smart Layouts"]], trig: [["trig", "Triggers"]] };
 const PIC_SECS = { smart: ["menu"], icons: ["icon", "slider"], ret: ["ret"], launch: ["launch"] };
 const SEC = {};
 try { Object.assign(SEC, JSON.parse(localStorage.getItem("scb_secs") || "{}")); } catch {}
@@ -5315,7 +5444,7 @@ function secStatus(tab) {
     if (tab === "icons") return iconsLoaded ? `${n(ICONS.filter((b) => b.kind !== "level").length, "state icon", "state icons")} · ${n((SLIDERS || []).length, "slider", "sliders")} · ${n((DISP?.displays || []).length, "display", "displays")}` : "";
     if (tab === "ret") return $("#ret-status").textContent || (RET ? n(RET.cfg.hosts.length, "activity with ↩", "activities with ↩") : "");
     if (tab === "ctl") return CTL ? n(CTL.controls.length, "control", "controls") : "";
-    if (tab === "launch") return LAUNCH ? n(LAUNCH.length, "launcher", "launchers") : "";
+    if (tab === "launch") return secOf("launch") === "layouts" ? (LY ? n(LY.rules.length, "layout", "layouts") : "") : LAUNCH ? n(LAUNCH.length, "launcher", "launchers") : "";
     if (tab === "trig") return TRIG ? `${n(TRIG.length, "trigger", "triggers")}${TRIG.some((t) => !t.on) ? ` · ${TRIG.filter((t) => !t.on).length} off` : ""}` : "";
     if (tab === "stats") return STATS && !STATS.error ? n(STATS.uses.length, "activity use", "activity uses") + " collected" : "";
   } catch {}
@@ -5351,6 +5480,7 @@ function applySec(tab) {
   for (const b of $("#secbar").querySelectorAll(".sec")) b.setAttribute("aria-pressed", String(b.textContent === SECS[tab].find(([k]) => k === v)?.[1]));
   const st = $("#sec-status"); if (st) st.textContent = secStatus(tab);
   if (tab === "stats") renderStats();
+  if (tab === "launch" && v === "layouts" && !LY && !LY_LOADING) LY_LOADING = lyLoad().finally(() => { LY_LOADING = null; });
   if (tab === "icons" && v === "auto" && !AW) { AW_LOADING = AW_LOADING || awLoad().finally(() => { AW_LOADING = null; }); } // drawn once; the list observer calls this often
   const pics = !!PIC_SECS[tab]?.includes(v);
   const w = $("#picwin");
@@ -5606,7 +5736,7 @@ const TABS = {
   ret: { pane: "#ret-app", intro: "A ↩ button in your activities that always opens the activity you used before, and start pages: the page an activity opens on, depending on your devices." },
   stats: { pane: "#stats-app", intro: "Statistics: which activities you use, for how long and when, and how much battery they take while the remote is off the dock. Collected by the integration on the remote; the longer it runs, the more reliable the figures." },
   trig: { pane: "#trig-app", intro: "Triggers: when a device changes (turns on or off, switches input, any value it reports), the integration runs your steps by itself. No button needed." },
-  launch: { pane: "#launch-app", intro: "Smart launchers: one button that opens the activity your conditions pick, e.g. Watch ShieldTV if the Shield is on, otherwise Watch RokuTV." },
+  launch: { pane: "#launch-app", intro: "Smart launchers: one button that opens the activity your conditions pick, e.g. Watch ShieldTV if the Shield is on, otherwise Watch RokuTV. Smart Layouts: one activity you keep open that takes the screen and buttons of another one when your conditions match, e.g. the Zidoo's controls when the receiver switches to the Zidoo." },
   ctl: { pane: "#ctl-app", intro: "Point the volume rocker and the touch slider at something else for a while: turn on a Control: <name> switch, and they change a light, a volume or one of your sliders, with the remote's own level pop-ups. Then they go back to the activity's defaults." },
   icons: { pane: "#icons-app", intro: "Show and control your devices: state icons make a button on a page follow a device's state (like a green power icon); sliders control a number like the receiver's volume with the remote's slider pop-up." }
 };
