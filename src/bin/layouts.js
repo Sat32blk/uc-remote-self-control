@@ -13,13 +13,18 @@
 // pages any page change jumps back to page 1, so only one-page activities take part.
 //
 // Config (layouts.json): { sets: [ SET ] }
-// SET: { id: "ls_…", name, stage: <activity id>, rename: true, back: [steps run when the default layout comes back],
+// SET: { id: "ls_…", name, stage: <activity id>, rename: true, skipOn: true, back: [steps run when the default layout comes back],
+//   power: "auto"|"custom", powerOff: [...]   (the default layout's power-off: the activity's own, or yours),
 //   rules: [ { id: "ly_…", name, if: COND, from: <activity id>, mode: "controls"|"devices", turnOff: bool, ends: "back"|"stay",
 //              enter: [steps], leave: [steps], power: "auto"|"custom", powerOff: [ {cmd, entity, params?} | {delay} ] } ],
 //   snap: { name, page_id, grid, items, background, buttons, on, off, entities, at },   the default layout
 //   current: "" | <rule id>,  swapping: null | "" | <rule id> (a swap that didn't finish) }
 // if: "manual" = no condition: only shown when picked with a "Change layout" step.
-// Steps are Smart Control steps (run by the smart engine). mode "steps": no automatic device handling, only
+// Steps are Smart Control steps (run by the smart engine). skipOn: power-on commands in switching steps are
+// skipped for devices that are already on, or that the layout being replaced turned on (so nothing is
+// power-cycled: an IR device can't say it's on, and a toggle would turn it off).
+// Each Smart Layout is also an entity on the remote (a select, "Change Smart Layout: <name>"): picking a
+// layout there jumps to it the way a Change layout step does. mode "steps": no automatic device handling, only
 // the layout's own steps (the builder starts them from its activity's start sequence).
 // A "Change layout" step ({ layout: <set id>, to: <rule id> | "" | "next" | "prev" | "auto" }) picks a layout
 // by hand: it holds until you pick again, pick "auto", turn the activity off, or the conditions pick another layout.
@@ -49,6 +54,14 @@ function vSteps(list, at, errors, vActions) {
   return list.slice(0, LY_LIMITS.steps);
 }
 
+/** Power-off steps become the remote's own sequence: only device commands and waits. */
+function checkPowerOff(list, at, errors) {
+  list.forEach((p, pi) => {
+    const ok = p && typeof p === "object" && (("delay" in p && Object.keys(p).length === 1) || (p.cmd && p.entity && Object.keys(p).every((k) => ["cmd", "entity", "params"].includes(k))));
+    if (!ok) errors.push(`${at} step ${pi + 1}: only device commands and waits can go in the remote's power-off sequence`);
+  });
+}
+
 /**
  * Validates what the builder sends: { sets: [...] } (or one set the old way: { stage, rules }).
  * ctx: { vCond, vActions } with the integration's own checks (device names etc.).
@@ -74,6 +87,9 @@ export function validateLayouts(body, ctx = {}) {
     const list = Array.isArray(s?.rules) ? s.rules : [];
     if (list.length > LY_LIMITS.rules) errors.push(`${sat}: at most ${LY_LIMITS.rules} layouts`);
     const back = vSteps(s?.back, `${sat}, back to the default layout`, errors, ctx.vActions);
+    const spower = s?.power === "custom" ? "custom" : "auto";
+    const spowerOff = spower === "custom" ? vSteps(s?.powerOff, `${sat}, power off with the default layout`, errors, ctx.vActions) : [];
+    checkPowerOff(spowerOff, `${sat}, power off with the default layout`, errors);
     const rules = list.slice(0, LY_LIMITS.rules).map((r, i) => {
       const name = str(r?.name, 40).trim();
       const at = `${sat} › ${name ? `"${name}"` : `layout ${i + 1}`}`;
@@ -90,21 +106,20 @@ export function validateLayouts(body, ctx = {}) {
       const ends = r?.ends === "stay" ? "stay" : "back";
       const power = r?.power === "custom" ? "custom" : "auto";
       const powerOff = power === "custom" ? vSteps(r?.powerOff, `${at}, power off`, errors, ctx.vActions) : [];
-      powerOff.forEach((p, pi) => {
-        const ok = p && typeof p === "object" && (("delay" in p && Object.keys(p).length === 1) || (p.cmd && p.entity && Object.keys(p).every((k) => ["cmd", "entity", "params"].includes(k))));
-        if (!ok) errors.push(`${at}, power off step ${pi + 1}: only device commands and waits can go in the remote's power-off sequence`);
-      });
-      return { id: rid, name, if: r?.if, from, mode, turnOff: mode === "devices" && !!r?.turnOff, ends,
+      checkPowerOff(powerOff, `${at}, power off`, errors);
+      return { id: rid, name, if: r?.if, from, mode, turnOff: mode !== "controls" && !!r?.turnOff, ends,
         enter: vSteps(r?.enter, `${at}, switching to it`, errors, ctx.vActions), leave: vSteps(r?.leave, `${at}, switching away`, errors, ctx.vActions), power, powerOff };
     });
-    return { id, name: sname, stage, rename: s?.rename !== false, back, rules };
+    return { id, name: sname, stage, rename: s?.rename !== false, skipOn: s?.skipOn !== false, back, power: spower, powerOff: spowerOff, rules };
   });
   return { errors, cfg: { sets } };
 }
 
 /** The devices a layout turns on: those its start sequence sends commands to. */
 export const seqEntities = (seq) => [...new Set((seq || []).filter((s) => s?.type === "command" && s.command?.entity_id).map((s) => s.command.entity_id))];
-const isPower = (cmd) => /(^|\.)(on|off|toggle|power_on|power_off|power_toggle|turn_on|turn_off)$/i.test(cmd || "") || /^(POWER|POWER_ON|POWER_OFF|POWER_TOGGLE|ON|OFF)$/i.test(cmd || "");
+const isPowerOn = (cmd) => /(^|\.)(on|toggle|power_on|power_toggle|turn_on)$/i.test(cmd || "") || /^(POWER|POWER_ON|POWER_TOGGLE|ON)$/i.test(cmd || "");
+/** The devices a list of Smart Control steps powers on. */
+const stepsOn = (steps) => (steps || []).filter((x) => x?.cmd && x.entity && isPowerOn(x.cmd)).map((x) => x.entity);
 const OFF_STATES = new Set(["OFF", "STANDBY", "UNAVAILABLE", "UNKNOWN", ""]);
 
 /** Does a layout's condition match? ("manual" never does: it's only picked with a button.) */
@@ -190,7 +205,9 @@ export class LayoutSet {
     const p = pages[0], o = a?.options || {};
     this.snap = {
       name: nameOf(a?.name), page_id: p.page_id, grid: p.grid || { width: 4, height: 6 }, items: p.items || [], background: p.background || null,
-      buttons: o.button_mapping || [], on: o.sequences?.on || [], off: o.sequences?.off || [],
+      buttons: o.button_mapping || [], on: o.sequences?.on || [],
+      // with your own default power-off on the activity, its own one is what was saved before
+      off: this.cfg.power === "custom" && this.snap?.off ? this.snap.off : o.sequences?.off || [],
       entities: (o.included_entities || []).map((x) => x.entity_id).filter(Boolean), at: new Date(this.o.now()).toISOString()
     };
     return this.snap;
@@ -277,7 +294,7 @@ export class LayoutSet {
       const s = this.snap || { on: [], off: [] };
       const custom = this.rule(target)?.power === "custom";
       const covered = new Set(seqEntities(src.off));
-      const off = !target ? s.off : custom ? src.off : [...src.off, ...s.off.filter((x) => x?.type !== "command" || !covered.has(x.command?.entity_id))];
+      const off = !target ? this.defaultOff() : custom ? src.off : [...src.off, ...s.off.filter((x) => x?.type !== "command" || !covered.has(x.command?.entity_id))];
       if (JSON.stringify(a?.options?.sequences?.off || []) !== JSON.stringify(off)) {
         try { await core.patch(`/activities/${enc(stage)}`, { options: { sequences: { on: a?.options?.sequences?.on || s.on, off } } }); }
         catch (e) { notes.push(`power-off sequence: ${e.message}`); }
@@ -305,10 +322,21 @@ export class LayoutSet {
           const sum = await runSteps(label, steps);
           if (/: ERROR /.test(sum || "")) notes.push(sum);
         };
+        // the devices the layout being left turned on
+        const before = new Set(from ? [...(from.mode === "devices" ? seqEntities(prev?.on) : []), ...stepsOn(from.enter)] : [...seqEntities(this.snap?.on), ...stepsOn(this.cfg.back)]);
         await run(`${this.cfg.name}: leaving ${from?.name || "the default layout"}`, from?.leave);
         const how = to || from;
         if (how?.mode === "devices" && prev) await this.transition(core, prev, src, !!how.turnOff, notes);
-        await run(`${this.cfg.name}: switching to ${to?.name || "the default layout"}`, to ? to.enter : this.cfg.back);
+        const steps = to ? to.enter : this.cfg.back;
+        await run(`${this.cfg.name}: switching to ${to?.name || "the default layout"}`, this.cfg.skipOn === false ? steps : await this.skipOn(core, steps, before));
+        // "turn off what only the replaced layout used" (own steps): its power-off steps for those devices
+        if (how?.turnOff && how.mode !== "devices" && prev) {
+          const after = new Set(to ? [...stepsOn(to.enter)] : [...seqEntities(this.snap?.on), ...stepsOn(this.cfg.back)]);
+          const gone = new Set([...before].filter((id) => !after.has(id)));
+          const offSeq = leaving ? prev.off : this.defaultOff();
+          const offSteps = offSeq.filter((x) => x?.type === "command" && gone.has(x.command?.entity_id)).map((x) => ({ cmd: x.command.cmd_id, entity: x.command.entity_id, ...(x.command.params ? { params: x.command.params } : {}) }));
+          if (offSteps.length) await run(`${this.cfg.name}: turning off what ${from?.name || "the default layout"} used`, offSteps);
+        }
       }
 
       this.status = { ...this.status, error: notes.length ? notes.join("; ") : null, at: new Date(now()).toISOString(), ms };
@@ -321,6 +349,33 @@ export class LayoutSet {
       warn(`smart layouts: ${this.cfg.name} → ${target || "default"}:`, e.message);
       return { ok: false, error: e.message };
     }
+  }
+
+  /** The default layout's power-off sequence: the activity's own, or yours. */
+  defaultOff() { return this.cfg.power === "custom" ? toSequence(this.cfg.powerOff) : this.snap?.off || []; }
+
+  /** Switching steps without power-on commands for devices already on (or turned on by the layout being replaced); a wait right after a skipped one is skipped too. */
+  async skipOn(core, steps, before) {
+    const out = [];
+    let skipped = false;
+    for (const x of steps || []) {
+      if (x && "delay" in x && Object.keys(x).length === 1) { if (!skipped) out.push(x); continue; }
+      if (x?.cmd && x.entity && isPowerOn(x.cmd)) {
+        let on = before.has(x.entity);
+        if (!on) { try { on = !OFF_STATES.has(String((await core.get(`/entities/${enc(x.entity)}`))?.attributes?.state || "").toUpperCase()); } catch { on = false; } }
+        if (on) { skipped = true; continue; }
+      }
+      skipped = false;
+      out.push(x);
+    }
+    return out;
+  }
+
+  /** Writes the default layout's power-off on the activity (when it's showing its own layout). */
+  async applyDefaultOff(core) {
+    const a = await core.get(`/activities/${enc(this.stage)}`);
+    const off = this.defaultOff();
+    if (JSON.stringify(a?.options?.sequences?.off || []) !== JSON.stringify(off)) await core.patch(`/activities/${enc(this.stage)}`, { options: { sequences: { on: a?.options?.sequences?.on || this.snap?.on || [], off } } });
   }
 
   /**
@@ -346,7 +401,7 @@ export class LayoutSet {
     // which devices are on already, read before the steps start (the remote is asked once per device)
     const onNow = new Map();
     for (const id of seqEntities(next.on)) if (!before.has(id)) onNow.set(id, await isOn(id));
-    await run(next.on, (c) => !isPower(c.cmd_id) || (!before.has(c.entity_id) && !onNow.get(c.entity_id)));
+    await run(next.on, (c) => !isPowerOn(c.cmd_id) || (!before.has(c.entity_id) && !onNow.get(c.entity_id)));
     if (turnOff) {
       const after = new Set(seqEntities(next.on));
       const gone = new Set([...before].filter((id) => !after.has(id)));
@@ -394,8 +449,10 @@ export class SmartLayouts {
    * @param o.canBg      () => boolean   the remote knows page backgrounds (firmware 2.14+)
    * @param o.busy       (activity) => string|null   why an activity can't be a default one (another feature rewrites its page)
    */
-  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, now = () => Date.now(), log = () => {}, warn = () => {} }) {
+  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, publish = null, now = () => Date.now(), log = () => {}, warn = () => {} }) {
     this.file = file;
+    this.publishFn = publish; // (entity id, attributes): the remote entities' current choice
+    this.published = new Map();
     this.busy = busy;
     this.o = { getCore, test, runSteps, onScreen, canBg, now, log, warn, save: () => this.save(), again: () => this.refresh() };
     this.sets = [];
@@ -409,7 +466,7 @@ export class SmartLayouts {
     try { d = readJson(this.file); } catch { return; } // first start
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
-    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, rename: s.rename !== false, back: s.back || [],
+    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, rename: s.rename !== false, skipOn: s.skipOn !== false, back: s.back || [], power: s.power || "auto", powerOff: s.powerOff || [],
       rules: (s.rules || []).map((r) => ({ enter: [], leave: [], power: "auto", powerOff: [], ...r })) }, s, this.o));
   }
   save() {
@@ -431,8 +488,18 @@ export class SmartLayouts {
   activityOff(id) { const s = this.sets.find((x) => x.stage === id); if (s) { s.paused = false; this.refresh(); } }
 
   refresh() {
-    this.busyP = this.busyP.then(async () => { for (const s of this.sets) await s.refresh(); }).catch((e) => this.o.warn("smart layouts:", e.message));
+    this.busyP = this.busyP.then(async () => { for (const s of this.sets) await s.refresh(); this.publish(); }).catch((e) => this.o.warn("smart layouts:", e.message));
     return this.busyP;
+  }
+  /** Sends each remote entity's choice when it changed. */
+  publish() {
+    if (!this.publishFn) return;
+    for (const s of this.sets) {
+      const id = SmartLayouts.entityId(s.id), a = this.entityAttrs(s), j = JSON.stringify(a);
+      if (this.published.get(id) === j) continue;
+      this.published.set(id, j);
+      try { this.publishFn(id, a); } catch (e) { this.o.warn("smart layouts: entity", e.message); }
+    }
   }
 
   /**
@@ -476,6 +543,13 @@ export class SmartLayouts {
         if (!r.ok) return { errors: [`"${s.cfg.name}": couldn't put the default layout back first: ${r.error}`], notes };
         notes.push(`"${s.cfg.name}": the default layout was put back`);
       }
+      // your own default power-off off the activity again: its own one back (written again below if still wanted)
+      if (s.cfg.power === "custom" && s.snap?.off && s.current === "" && s.swapping === null) {
+        try {
+          const a = await core.get(`/activities/${enc(s.stage)}`);
+          await core.patch(`/activities/${enc(s.stage)}`, { options: { sequences: { on: a?.options?.sequences?.on || s.snap.on || [], off: s.snap.off } } });
+        } catch (e) { notes.push(`"${s.cfg.name}": couldn't put the activity's own power-off back: ${e.message}`); }
+      }
     }
     this.sets = cfg.sets.map((c) => {
       const old = this.set(c.id);
@@ -486,13 +560,40 @@ export class SmartLayouts {
     for (const s of this.sets) {
       try {
         if (s.current === "" || !s.snap) await s.takeSnap(core);
-        const added = await s.include(core, devs.get(s.id) || []);
+        const added = await s.include(core, [...(devs.get(s.id) || []), ...s.cfg.powerOff.filter((p) => p.entity).map((p) => p.entity)]);
+        if (s.current === "") await s.applyDefaultOff(core);
         if (added.length) notes.push(`"${s.cfg.name}": ${added.length} device${added.length > 1 ? "s" : ""} added to the default activity, so its buttons, page and power-off can use ${added.length > 1 ? "them" : "it"}`);
       } catch (e) { errors.push(`"${s.cfg.name}": ${e.message}`); }
     }
     this.save();
     this.refresh();
     return { errors, notes };
+  }
+
+  /** The remote entity of a Smart Layout: a select to jump to any layout. */
+  static entityId(setId) { return "layout_" + setId.replace(/^ls_/, ""); }
+  entityOptions(s) { return ["Automatic", `${s.snap?.name || s.cfg.name} (default)`, ...s.cfg.rules.map((r) => r.name)]; }
+  entityAttrs(s) {
+    const opts = this.entityOptions(s);
+    const t = s.manual?.target;
+    return { state: "ON", options: opts, current_option: t == null ? "Automatic" : t === "" ? opts[1] : s.rule(t)?.name || "Automatic" };
+  }
+  /** A command from the remote entity (select_option / next / previous / first / last). */
+  async entityCommand(setId, cmd, params = {}) {
+    const s = this.set(setId);
+    if (!s) throw new Error(`no Smart Layout ${setId}`);
+    const opts = this.entityOptions(s);
+    let to;
+    if (cmd === "select_option") {
+      const i = opts.findIndex((o) => o.toLowerCase() === String(params.option ?? "").toLowerCase());
+      if (i < 0) throw new Error(`${s.cfg.name} has no layout "${params.option}"`);
+      to = i === 0 ? "auto" : i === 1 ? "" : s.cfg.rules[i - 2].id;
+    } else if (cmd === "select_next") to = "next";
+    else if (cmd === "select_previous") to = "prev";
+    else if (cmd === "select_first") to = "auto";
+    else if (cmd === "select_last") to = s.cfg.rules.at(-1)?.id ?? "";
+    else throw new Error(`unknown command ${cmd}`);
+    return this.pick(setId, to);
   }
 
   /** A "Change layout" step. Returns what it did (for the step's log). */
@@ -505,6 +606,7 @@ export class SmartLayouts {
       if (!on) throw new Error(`${s.cfg.name}: its default activity isn't on`);
     }
     const said = await s.pick(to, this.o.test);
+    this.publish();
     s.lastSwap = 0; // a button press shouldn't wait
     this.refresh();
     return to !== "auto" && this.o.onScreen() !== s.stage ? said + " (shown when you open it again)" : said;

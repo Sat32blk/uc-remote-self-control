@@ -57,7 +57,7 @@ const stage = () => A["uc.main.living"];
 const btn = (b) => stage().options.button_mapping.find((x) => x.button === b) || {};
 
 // ---- validation ----
-const ZID = { id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "devices", turnOff: true, enter: [{ cmd: "media_player.on", entity: "zidoo" }], leave: [{ delay: 100 }] };
+const ZID = { id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "devices", turnOff: true, enter: [{ cmd: "media_player.select_source", entity: "avr", params: { source: "Zidoo" } }], leave: [{ delay: 100 }] };
 let v = one({ stage: "uc.main.living", back: [{ set_var: "x", to: "1" }], rules: [ZID] });
 const R = () => v.cfg.sets[0].rules[0];
 ok(!v.errors.length && R().ends === "back" && R().power === "auto" && R().enter.length === 1 && v.cfg.sets[0].back.length === 1 && v.cfg.sets[0].rename === true, "a good setup passes: " + v.errors.join("; "));
@@ -101,7 +101,7 @@ ok(stage().options.sequences.off.map((s) => s.command.entity_id).join() === "zid
 const puts = calls.filter((c) => c[0] === "PUT").map((c) => decodeURI(c[1].split("/")[2]) + " " + c[2].cmd_id);
 ok(puts.join() === "zidoo media_player.on,avr media_player.select_source", "devices: only Zidoo is turned on (the TV was on with the default layout) and the input switched: " + puts.join());
 ok(typeof S().status.ms === "number" && S().status.history[0].to === "Zidoo", "the swap and its time are reported");
-ok(ran.length === 1 && /switching to Zidoo/.test(ran[0][0]) && ran[0][1][0].entity === "zidoo", "the layout's own \"switching to it\" steps run");
+ok(ran.length === 1 && /switching to Zidoo/.test(ran[0][0]) && ran[0][1][0].entity === "avr", "the layout's own \"switching to it\" steps run");
 
 // ---- it stays while the rule matches ----
 calls.length = 0;
@@ -169,11 +169,11 @@ calls.length = 0;
 ly3.sets[0].lastSwap = 0;
 await ly3.refresh();
 ok(!r.errors.length && ly3.sets[0].current === "ly_zidoo" && !calls.some((c) => c[0] === "PUT"), "\"Just the screen and buttons\": no device commands " + r.errors.join());
+await ly3.restore("ls_living"); // the default layout back (properly), then Zidoo gains a page
 A["uc.main.zidoo"].pages.push({ page_id: "z2" });
-const ly4 = new SmartLayouts({ ...opts, file: file + "4" });
-ly4.sets = ly3.sets; ly4.sets[0].o = ly4.o; ly4.sets[0].lastSwap = 0; ly4.sets[0].current = ""; ly4.sets[0].failed = null;
-await ly4.refresh();
-ok(ly4.sets[0].current === "" && /2 pages/.test(ly4.sets[0].status.error || ""), "a layout whose activity gained a page later isn't used, with a message");
+ly3.sets[0].paused = false; ly3.sets[0].lastSwap = 0; ly3.sets[0].failed = null;
+await ly3.refresh();
+ok(ly3.sets[0].current === "" && /2 pages/.test(ly3.sets[0].status.error || ""), "a layout whose activity gained a page later isn't used, with a message");
 A["uc.main.zidoo"].pages.pop();
 
 // ---- a custom power-off, and a second Smart Layout ----
@@ -218,7 +218,7 @@ ok(!r.errors.length, "a layout without a condition (button only) can be saved: "
 E.avr.source = "Shield"; L().lastSwap = 0;
 await ly3.refresh();
 ok(L().current === "" && L().status.conds.ly_radio === false, "a button-only layout never matches by itself");
-ran.length = 0; calls.length = 0;
+ran.length = 0; calls.length = 0; E.zidoo.state = "OFF";
 let said = await ly3.pick("ls_living", "next");
 await ly3.busyP;
 ok(L().current === "ly_zidoo" && /Zidoo/.test(said), "next: from the default layout to the first one");
@@ -248,6 +248,45 @@ let threw = ""; try { await ly3.pick("ls_living", "next"); } catch (e) { threw =
 ok(/isn't on/.test(threw), "a pick while the default activity is off says so");
 threw = ""; try { await ly3.pick("ls_nope", "next"); } catch (e) { threw = e.message; }
 ok(/no Smart Layout/.test(threw), "an unknown Smart Layout says so");
+
+// ---- power-on skipped for devices already on; the default layout's own power-off ----
+stage().state = "ON"; screen = "uc.main.living";
+r = await ly3.replace(validateLayouts({ sets: [{ id: "ls_living", name: "Living", stage: "uc.main.living", back: [{ cmd: "media_player.on", entity: "tv" }, { delay: 50 }, { cmd: "media_player.select_source", entity: "avr", params: { source: "TV" } }],
+  power: "custom", powerOff: [{ cmd: "media_player.off", entity: "tv" }, { cmd: "media_player.off", entity: "zidoo" }],
+  rules: [{ id: "ly_zidoo", name: "Zidoo", if: "manual", from: "uc.main.zidoo", mode: "steps", turnOff: true, enter: [{ cmd: "media_player.on", entity: "tv" }, { delay: 50 }, { cmd: "media_player.on", entity: "zidoo" }, { cmd: "media_player.select_source", entity: "avr", params: { source: "Zidoo" } }] }] }] }).cfg);
+await ly3.busyP;
+ok(!r.errors.length && JSON.stringify(stage().options.sequences.off) === JSON.stringify(toSequence([{ cmd: "media_player.off", entity: "tv" }, { cmd: "media_player.off", entity: "zidoo" }])), "your own default power-off is on the activity while it shows its own layout: " + r.errors.join());
+E.tv.state = "ON"; E.zidoo.state = "OFF"; ran.length = 0;
+await ly3.pick("ls_living", "ly_zidoo"); await ly3.busyP;
+const sw = ran.find((x) => /switching to Zidoo/.test(x[0]))?.[1] || [];
+ok(sw.length === 2 && sw[0].entity === "zidoo" && sw[1].cmd === "media_player.select_source", "switching: the TV (already on) and the wait after it are skipped; Zidoo on and the input run: " + JSON.stringify(sw));
+ran.length = 0; E.zidoo.state = "ON";
+await ly3.pick("ls_living", ""); await ly3.busyP;
+const bk = ran.find((x) => /switching to the default layout/.test(x[0]))?.[1] || [];
+const offd = ran.find((x) => /turning off what Zidoo used/.test(x[0]))?.[1] || [];
+ok(bk.length === 1 && bk[0].cmd === "media_player.select_source", "going back: the TV was on with Zidoo, so only the input is switched: " + JSON.stringify(bk));
+ok(offd.length === 1 && offd[0].entity === "zidoo" && offd[0].cmd === "media_player.off", "turn off what only Zidoo used: the Zidoo, with its power-off step: " + JSON.stringify(offd));
+r = await ly3.replace(validateLayouts({ sets: [{ id: "ls_living", name: "Living", stage: "uc.main.living", rules: [] }] }).cfg);
+await ly3.busyP;
+ok(JSON.stringify(stage().options.sequences.off) === JSON.stringify(A["uc.main.living"].options.sequences.off) && stage().options.sequences.off.length === 2 && stage().options.sequences.off[1].command.entity_id === "avr", "your own default power-off removed: the activity's own one is back");
+
+// ---- the remote entity: "Change Smart Layout: <name>" ----
+r = await ly3.replace(validateLayouts({ sets: [{ id: "ls_living", name: "Living", stage: "uc.main.living", rules: [{ id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo" }, { id: "ly_radio", name: "Radio", if: "manual", from: "uc.main.radio" }] }] }).cfg);
+await ly3.busyP;
+const pub = [];
+ly3.publishFn = (id, a) => pub.push([id, a]);
+E.avr.source = "Shield"; ly3.sets[0].lastSwap = 0;
+await ly3.refresh();
+ok(SmartLayouts.entityId("ls_living") === "layout_living" && pub.at(-1)?.[0] === "layout_living" && pub.at(-1)[1].options.join("|") === "Automatic|Living room (default)|Zidoo|Radio" && pub.at(-1)[1].current_option === "Automatic", "the entity offers Automatic, the default layout and each layout: " + JSON.stringify(pub.at(-1)));
+await ly3.entityCommand("ls_living", "select_option", { option: "radio" }); await ly3.busyP;
+ok(ly3.sets[0].current === "ly_radio" && pub.at(-1)[1].current_option === "Radio", "picking a layout on the remote jumps straight to it");
+E.avr.source = "Zidoo"; ly3.sets[0].lastSwap = 0;
+await ly3.refresh();
+ok(ly3.sets[0].current === "ly_zidoo" && pub.at(-1)[1].current_option === "Automatic", "triggers still work: the receiver switching to Zidoo takes over, and the entity says Automatic");
+await ly3.entityCommand("ls_living", "select_next"); await ly3.busyP;
+ok(ly3.sets[0].current === "ly_radio", "next on the entity: the layout after the one shown");
+threw = ""; try { await ly3.entityCommand("ls_living", "select_option", { option: "Bedroom" }); } catch (e) { threw = e.message; }
+ok(/no layout "Bedroom"/.test(threw), "an unknown choice says so");
 
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);
