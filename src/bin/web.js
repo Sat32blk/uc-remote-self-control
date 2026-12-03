@@ -595,7 +595,7 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
     },
     "POST /api/layouts/restore": async (req, res) => {
       if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
-      try { const r = await layoutsApi.restore(); send(res, r.ok ? 200 : 502, r); } catch (e) { send(res, 502, { ok: false, error: e.message }); }
+      try { const r = await layoutsApi.restore((await readJson(req))?.id); send(res, r.ok ? 200 : 502, r); } catch (e) { send(res, 502, { ok: false, error: e.message }); }
     },
     "GET /api/autowidgets": async (req, res) => {
       if (!autoWidgetsApi) return send(res, 404, { error: "Auto Widgets aren't in this build." });

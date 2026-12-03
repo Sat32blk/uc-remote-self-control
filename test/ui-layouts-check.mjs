@@ -16,23 +16,23 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-ly-ui-"));
 const smart = new SmartEngine({ core: () => core, self: { keys: [], read: () => "", run: async () => {} }, varsFile: path.join(dataDir, "vars.json"), log: () => {} });
 smart.load({ buttons: [] });
 // the integration's side, as the builder sees it
-const acts = [{ id: "uc.main.living", name: "Living room", pages: 1 }, { id: "uc.main.zidoo", name: "Watch Zidoo", pages: 1 }, { id: "uc.main.big", name: "Big one", pages: 3 }];
+const acts = [{ id: "uc.main.living", name: "Living room", pages: 1 }, { id: "uc.main.zidoo", name: "Watch Zidoo", pages: 1 }, { id: "uc.main.big", name: "Big one", pages: 3 }, { id: "uc.main.bed", name: "Bedroom", pages: 1 }, { id: "uc.main.radio", name: "Radio", pages: 1 }];
 let saved = null;
-const view = { stage: "", rename: true, rules: [], current: "", swapping: null, paused: false, snap: null, status: { stageOn: true, conds: {}, history: [] } };
+let sets = [];
 const layoutsApi = {
-  get: async () => ({ ...view, activities: acts }),
-  status: () => view,
+  get: async () => ({ sets, limits: { sets: 8, rules: 12 }, activities: acts }),
+  status: () => ({ sets }),
   save: async (body) => {
     const v = validateLayouts(body);
     if (v.errors.length) return { ok: false, errors: v.errors };
     saved = v.cfg;
-    Object.assign(view, v.cfg, { snap: { name: "Living room", at: new Date().toISOString() } });
-    // pretend its condition matches straight away
-    view.current = v.cfg.rules[0]?.id || "";
-    view.status = { stageOn: true, conds: { [view.current]: true }, ms: 1800, at: new Date().toISOString(), history: [{ at: new Date().toISOString(), to: v.cfg.rules[0]?.name, why: "it matches", ms: 1800 }] };
-    return { ok: true, errors: [], notes: ["2 devices added to the default activity"], ...view };
+    // pretend the first one is on screen and its first layout matches straight away
+    sets = v.cfg.sets.map((c, i) => ({ ...c, snap: { name: acts.find((a) => a.id === c.stage)?.name, at: new Date().toISOString() }, paused: false, swapping: null,
+      current: i === 0 ? c.rules[0]?.id || "" : "",
+      status: i === 0 ? { stageOn: true, onScreen: true, conds: { [c.rules[0]?.id]: true }, ms: 1800, at: new Date().toISOString(), history: [{ at: new Date().toISOString(), to: c.rules[0]?.name, why: "it matches", ms: 1800 }] } : { stageOn: false, onScreen: false, conds: {}, history: [] } }));
+    return { ok: true, errors: [], notes: ['"Living room": 2 devices added to the default activity'], sets };
   },
-  restore: async () => { view.current = ""; view.paused = true; return { ok: true }; }
+  restore: async (id) => { const x = sets.find((y) => y.id === id); x.current = ""; x.paused = true; return { ok: true }; }
 };
 const states = new DeviceStates({ getCore: () => core, file: path.join(dataDir, "states_seen.json") });
 const port = 21541;
@@ -53,35 +53,57 @@ let fails = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); 
 const SH = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), "sc-ly-shots-"));
 await pg.goto(base + "/"); await pg.waitForSelector("#session-bar:not([hidden])", { timeout: 15000 });
 await pg.click("#tab-launch");
-await pg.waitForSelector("#ly-stage", { timeout: 10000 });
+await pg.waitForSelector("#ly-new", { timeout: 10000 });
 ok(await pg.isVisible("#secbar .sec:has-text('Smart Layouts')"), "Smart Launchers has a Smart Layouts section");
 ok(!(await pg.isVisible("#launch-add")), "the launchers' own controls are hidden in this section");
+await pg.click("#ly-new");
+await pg.waitForSelector("#ly-stage");
 const stageOpts = await pg.$$eval("#ly-stage option", (o) => o.map((x) => x.value));
 ok(stageOpts.includes("uc.main.living") && !stageOpts.includes("uc.main.big"), "only one-page activities can be the default one");
-ok(await pg.isDisabled("#ly-root button:has-text('+ Add a layout')"), "a layout can be added once the default activity is picked");
+ok(await pg.isDisabled("#ly-add"), "a layout can be added once the default activity is picked");
 await pg.selectOption("#ly-stage", "uc.main.living");
-await pg.click("#ly-root button:has-text('+ Add a layout')");
-await pg.waitForSelector("#ly0-f");
-const fromOpts = await pg.$$eval("#ly0-f option", (o) => o.map((x) => x.value));
+ok(await pg.$eval("#ly-name", (i) => i.value) === "Living room", "the Smart Layout is named after its default activity");
+await pg.click("#ly-add");
+await pg.waitForSelector("#ly0-0-f");
+const fromOpts = await pg.$$eval("#ly0-0-f option", (o) => o.map((x) => x.value));
 ok(fromOpts.includes("uc.main.zidoo") && !fromOpts.includes("uc.main.living") && !fromOpts.includes("uc.main.big"), "a layout borrows another one-page activity");
-await pg.selectOption("#ly0-f", "uc.main.zidoo");
-ok(await pg.$eval("#ly0-n", (i) => i.value) === "Zidoo", "picking the activity names the layout (\"Watch\" left off)");
-ok(await pg.isVisible("#ly-root .lyrule .line select"), "the layout has a condition row");
-await pg.selectOption("#ly0-m", "devices");
-ok(await pg.isVisible("#ly0-o"), "\"Screen, buttons and devices\" offers turning off what's no longer used");
-await pg.check("#ly0-o");
+await pg.selectOption("#ly0-0-f", "uc.main.zidoo");
+ok(await pg.$eval("#ly0-0-n", (i) => i.value) === "Zidoo", "picking the activity names the layout (\"Watch\" left off)");
+await pg.selectOption("#ly0-0-m", "devices");
+await pg.check("#ly0-0-o");
+// its own steps: switching to it, and a custom power-off
+await pg.click(".lyrule summary:has-text('Steps when switching to it')");
+await pg.click(".lyrule details:has(summary:has-text('Steps when switching to it')) button:has-text('Add step')");
+ok(await pg.isVisible(".lyrule details:has(summary:has-text('switching to it')) .line"), "a step can be added for switching to the layout");
+await pg.click(".lyrule summary:has-text('Power off with this layout')");
+await pg.selectOption("#ly0-0-p", "custom");
+await pg.click(".lyrule details:has(summary:has-text('Power off')) button:has-text('Add wait')");
+ok(await pg.$$eval(".lyrule details:has(summary:has-text('Power off')) .line", (l) => l.length) === 2, "custom power-off: a device command and a wait");
+// a second Smart Layout
+await pg.click("#ly-new");
+const stage2 = await pg.$$eval("#ly-stage option", (o) => o.map((x) => x.value));
+ok(!stage2.includes("uc.main.living") && !stage2.includes("uc.main.zidoo") && stage2.includes("uc.main.bed"), "a second Smart Layout can't use the first one's default activity or its layouts' activities");
+await pg.selectOption("#ly-stage", "uc.main.bed");
+await pg.click("#ly-add");
+await pg.selectOption("#ly1-0-f", "uc.main.radio");
+ok(await pg.$$eval(".lysets button[role=tab]", (b) => b.map((x) => x.textContent).join("|")) === "Living room|Bedroom", "both Smart Layouts are listed");
 ok(await pg.$eval("#ly-dirty", (e) => e.textContent) === "Not saved yet.", "unsaved changes are shown");
+await pg.click(".lysets button:has-text('Living room')");
 await pg.screenshot({ path: path.join(SH, "layouts-edit.png"), fullPage: true });
 await pg.click("#ly-save");
 await pg.waitForSelector("#ly-msg.ok", { timeout: 5000 });
-ok(/Saved\. 2 devices added/.test(await pg.textContent("#ly-msg")), "saved, with the integration's note");
-ok(saved?.stage === "uc.main.living" && saved.rules[0].from === "uc.main.zidoo" && saved.rules[0].mode === "devices" && saved.rules[0].turnOff && saved.rules[0].if?.entity, "what's sent: default activity, the layout, its condition and device choices");
-ok(/showing\s*Zidoo/.test(await pg.textContent("#ly-live")) && await pg.isVisible("#ly-root [data-now]:has-text('on the screen now')"), "Now: showing Zidoo, and the layout says it's on the screen");
+ok(/Saved\. "Living room": 2 devices added/.test(await pg.textContent("#ly-msg")), "saved, with the integration's note");
+const z = saved?.sets[0]?.rules[0];
+ok(saved?.sets.length === 2 && saved.sets[0].stage === "uc.main.living" && saved.sets[1].rules[0].from === "uc.main.radio", "what's sent: two Smart Layouts");
+ok(z?.from === "uc.main.zidoo" && z.mode === "devices" && z.turnOff && z.enter.length === 1 && z.enter[0].cmd && z.power === "custom" && z.powerOff.length === 2 && "delay" in z.powerOff[1], "the layout: devices, its steps and custom power-off: " + JSON.stringify(z?.powerOff));
+ok(/is on screen\s*·\s*showing\s*Zidoo/.test(await pg.textContent("#ly-live")) && await pg.isVisible("#ly-root [data-now]:has-text('on the screen now')"), "Now: on screen, showing Zidoo, and the layout says so");
 ok(/1\.8 s/.test(await pg.textContent("#ly-live")), "how long the change took");
 await pg.screenshot({ path: path.join(SH, "layouts-saved.png"), fullPage: true });
 await pg.click("#ly-restore");
 await pg.waitForFunction(() => /Put back by you/.test(document.querySelector("#ly-live")?.textContent || ""), null, { timeout: 5000 });
 ok(/its own layout/.test(await pg.textContent("#ly-live")), "Put the default layout back: its own layout, paused until it's turned off");
+await pg.click(".lysets button:has-text('Bedroom')");
+ok(/Bedroom\s*is off/.test(await pg.textContent("#ly-live")), "the Bedroom Smart Layout shows its own state");
 // the Launchers section is still there
 await pg.click("#secbar .sec:has-text('Launchers')");
 ok(await pg.isVisible("#launch-add") && !(await pg.isVisible("#ly-stage")), "the Launchers section still works");

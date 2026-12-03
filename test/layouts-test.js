@@ -1,6 +1,6 @@
 // Smart Layouts: the default activity becomes another one-page activity when a rule matches, and back.
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-import { SmartLayouts, validateLayouts, seqEntities } from "../src/bin/layouts.js";
+import { SmartLayouts, validateLayouts, seqEntities, toSequence } from "../src/bin/layouts.js";
 let fails = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 
 // ---- a pretend remote ----
@@ -12,6 +12,8 @@ const A = {
   "uc.main.zidoo": { name: { en: "Watch Zidoo" }, state: "OFF", pages: [{ page_id: "z1", grid: { width: 6, height: 9 }, items: [{ type: "icon", icon: "custom:z.png", location: { x: 0, y: 0 }, size: { width: 1, height: 1 } }], background: { image: "custom:bg.jpg", scale: "fill" } }],
     options: { included_entities: [{ entity_id: "zidoo" }, { entity_id: "avr" }, { entity_id: "tv" }], button_mapping: [{ button: "DPAD_MIDDLE", short_press: { entity_id: "zidoo", cmd_id: "media_player.cursor_enter" }, long_press: { entity_id: "zidoo", cmd_id: "media_player.menu" } }, { button: "VOLUME_UP", short_press: { entity_id: "avr", cmd_id: "media_player.volume_up" } }],
       sequences: { on: [cmd("tv", "media_player.on"), cmd("zidoo", "media_player.on"), { type: "delay", delay: 50 }, cmd("avr", "media_player.select_source")], off: [cmd("zidoo", "media_player.off"), cmd("tv", "media_player.off")] } } },
+  "uc.main.bed": { name: { en: "Bedroom" }, state: "OFF", pages: [{ page_id: "b1", grid: { width: 4, height: 6 }, items: [{ type: "text", text: "BED" }] }], options: { included_entities: [], button_mapping: [], sequences: { on: [], off: [] } } },
+  "uc.main.radio": { name: { en: "Radio" }, state: "OFF", pages: [{ page_id: "r1", grid: { width: 4, height: 6 }, items: [{ type: "text", text: "RADIO" }] }], options: { included_entities: [{ entity_id: "avr" }], button_mapping: [], sequences: { on: [], off: [] } } },
   "uc.main.two": { name: { en: "Two pages" }, state: "OFF", pages: [{ page_id: "a" }, { page_id: "b" }], options: { included_entities: [] } }
 };
 const E = { tv: { state: "ON" }, avr: { state: "ON", source: "Shield" }, zidoo: { state: "OFF" } };
@@ -42,45 +44,64 @@ const core = {
     throw new Error(meth + " " + p);
   }
 };
-const vars = { src: "Shield" };
+let screen = "uc.main.living";
+const ran = [];
+const runSteps = async (label, steps) => { ran.push([label, steps]); return `${label}: done`; };
 const test = async (c) => (c === true ? true : c.entity ? (E[c.entity]?.[c.attr || "state"] ?? "") === c.is : false);
 const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sc-ly-")), "layouts.json");
-const ly = new SmartLayouts({ getCore: () => core, test, file, canBg: () => true, busy: (a) => (a === "uc.main.busy" ? "busy" : null) });
+const opts = { getCore: () => core, test, runSteps, onScreen: () => screen, canBg: () => true };
+const ly = new SmartLayouts({ ...opts, file, busy: (a) => (a === "uc.main.busy" ? "busy" : null) });
+const one = (cfg) => validateLayouts({ sets: [{ id: "ls_living", name: "Living", ...cfg }] });
+const S = () => ly.sets[0];
 const stage = () => A["uc.main.living"];
 const btn = (b) => stage().options.button_mapping.find((x) => x.button === b) || {};
 
 // ---- validation ----
-let v = validateLayouts({ stage: "uc.main.living", rules: [{ id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "devices", turnOff: true }] });
-ok(!v.errors.length && v.cfg.rules[0].ends === "back" && v.cfg.rename === true, "a good setup passes: " + v.errors.join("; "));
-const bad = validateLayouts({ stage: "", rules: [{ id: "x", name: "", from: "" }, { id: "ly_a", name: "a", if: true, from: "" }] });
+const ZID = { id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "devices", turnOff: true, enter: [{ cmd: "media_player.on", entity: "zidoo" }], leave: [{ delay: 100 }] };
+let v = one({ stage: "uc.main.living", back: [{ set_var: "x", to: "1" }], rules: [ZID] });
+const R = () => v.cfg.sets[0].rules[0];
+ok(!v.errors.length && R().ends === "back" && R().power === "auto" && R().enter.length === 1 && v.cfg.sets[0].back.length === 1 && v.cfg.sets[0].rename === true, "a good setup passes: " + v.errors.join("; "));
+const bad = validateLayouts({ sets: [{ id: "ls_a", stage: "", rules: [{ id: "x", name: "", from: "" }, { id: "ly_a", name: "a", if: true, from: "" }] }] });
 ok(bad.errors.length >= 4, "a bad setup is refused: " + bad.errors.join("; "));
-ok(validateLayouts({ stage: "uc.main.living", rules: [{ id: "ly_a", name: "a", if: true, from: "uc.main.living" }] }).errors.some((e) => /another activity/.test(e)), "a layout can't borrow the default activity itself");
+ok(one({ stage: "uc.main.living", rules: [{ id: "ly_a", name: "a", if: true, from: "uc.main.living" }] }).errors.some((e) => /isn't a Smart Layout's default/.test(e)), "a layout can't borrow the default activity itself");
+const two = validateLayouts({ sets: [{ id: "ls_a", name: "A", stage: "uc.main.living", rules: [{ id: "ly_a", name: "a", if: true, from: "uc.main.bed" }] }, { id: "ls_b", name: "B", stage: "uc.main.bed", rules: [] }, { id: "ls_c", name: "C", stage: "uc.main.bed", rules: [] }] });
+ok(two.errors.some((e) => /isn't a Smart Layout's default/.test(e)) && two.errors.some((e) => /already uses this default activity/.test(e)), "several Smart Layouts: each its own default activity, and none borrows another's");
+const pw = one({ stage: "uc.main.living", rules: [{ ...ZID, power: "custom", powerOff: [{ cmd: "media_player.off", entity: "zidoo" }, { delay: 500 }, { run: "smart_x" }] }] });
+ok(pw.errors.some((e) => /power off step 3: only device commands and waits/.test(e)), "a custom power-off takes only device commands and waits");
+ok(JSON.stringify(toSequence([{ cmd: "media_player.off", entity: "zidoo" }, { delay: 500 }])) === JSON.stringify([{ type: "command", command: { entity_id: "zidoo", cmd_id: "media_player.off" } }, { type: "delay", delay: 500 }]), "power-off steps become the remote's sequence steps");
+ok(validateLayouts({ stage: "uc.main.living", rules: [ZID] }).cfg.sets[0].stage === "uc.main.living", "the dev12 way (one Smart Layout) is still read");
 ok(seqEntities(A["uc.main.zidoo"].options.sequences.on).join() === "tv,zidoo,avr", "the devices a start sequence turns on");
 
 // ---- save ----
-let r = await ly.replace(validateLayouts({ stage: "uc.main.two", rules: [] }).cfg);
+let r = await ly.replace(one({ stage: "uc.main.two", rules: [] }).cfg);
 ok(r.errors.some((e) => /2 pages/.test(e)), "a default activity with several pages is refused");
-r = await ly.replace(validateLayouts({ stage: "uc.main.living", rules: [{ id: "ly_two", name: "Two", if: true, from: "uc.main.two" }] }).cfg);
+r = await ly.replace(one({ stage: "uc.main.living", rules: [{ id: "ly_two", name: "Two", if: true, from: "uc.main.two" }] }).cfg);
 ok(r.errors.some((e) => /2 pages/.test(e)), "a layout borrowing an activity with several pages is refused");
 r = await ly.replace(v.cfg);
 await ly.busyP;
-ok(!r.errors.length && ly.snap?.name === "Living room" && ly.snap.items[0].text === "DEFAULT" && ly.snap.buttons.length === 2, "saved: the default layout is kept: " + r.errors.join("; "));
+ok(!r.errors.length && S().snap?.name === "Living room" && S().snap.items[0].text === "DEFAULT" && S().snap.buttons.length === 2, "saved: the default layout is kept: " + r.errors.join("; "));
 ok(stage().options.included_entities.some((x) => x.entity_id === "zidoo") && r.notes.some((n) => /added to the default activity/.test(n)), "the layouts' devices are added to the default activity up front");
-ok(ly.current === "", "nothing matches yet: the default layout stays");
+ok(S().current === "", "nothing matches yet: the default layout stays");
 
-// ---- a rule matches ----
+// ---- only while the default activity is the one on screen ----
 E.avr.source = "Zidoo";
-calls.length = 0;
+screen = "uc.main.radio"; calls.length = 0;
+await ly.refresh();
+ok(S().current === "" && !calls.length, "another activity on screen: the default activity is left as it is");
+screen = "uc.main.living";
+// ---- a rule matches ----
+calls.length = 0; ran.length = 0;
 await ly.refresh();
 const pg = stage().pages[0];
-ok(ly.current === "ly_zidoo" && pg.grid.width === 6 && pg.items[0].icon === "custom:z.png" && pg.background?.image === "custom:bg.jpg", "Zidoo matches: its page (grid, icons, background) is on the default activity");
+ok(S().current === "ly_zidoo" && pg.grid.width === 6 && pg.items[0].icon === "custom:z.png" && pg.background?.image === "custom:bg.jpg", "Zidoo matches: its page (grid, icons, background) is on the default activity");
 ok(btn("DPAD_MIDDLE").short_press?.cmd_id === "media_player.cursor_enter" && btn("DPAD_MIDDLE").long_press?.cmd_id === "media_player.menu" && !btn("PLAY").short_press, "its buttons are mapped, keys it doesn't use are cleared");
 ok(!calls.some((c) => c[0] === "PATCH" && /buttons\/VOLUME_UP/.test(c[1])), "a key that's the same in both layouts isn't written");
 ok(stage().name.en === "Living room · Zidoo", "the name at the top says which layout it is");
 ok(stage().options.sequences.off.map((s) => s.command.entity_id).join() === "zidoo,tv,avr" && stage().options.sequences.on.length === 2, "the off sequence turns off what this layout uses (the start sequence is kept)");
 const puts = calls.filter((c) => c[0] === "PUT").map((c) => decodeURI(c[1].split("/")[2]) + " " + c[2].cmd_id);
 ok(puts.join() === "zidoo media_player.on,avr media_player.select_source", "devices: only Zidoo is turned on (the TV was on with the default layout) and the input switched: " + puts.join());
-ok(typeof ly.status.ms === "number" && ly.status.history[0].to === "Zidoo", "the swap and its time are reported");
+ok(typeof S().status.ms === "number" && S().status.history[0].to === "Zidoo", "the swap and its time are reported");
+ok(ran.length === 1 && /switching to Zidoo/.test(ran[0][0]) && ran[0][1][0].entity === "zidoo", "the layout's own \"switching to it\" steps run");
 
 // ---- it stays while the rule matches ----
 calls.length = 0;
@@ -89,62 +110,93 @@ ok(!calls.length, "nothing is written while the same layout is shown");
 
 // ---- the rule stops matching: back ----
 E.avr.source = "Shield";
-ly.lastSwap = 0; calls.length = 0;
+S().lastSwap = 0; calls.length = 0; ran.length = 0;
 await ly.refresh();
-ok(ly.current === "" && stage().pages[0].items[0].text === "DEFAULT" && stage().pages[0].grid.width === 4 && !stage().pages[0].background, "Zidoo stops matching: the default layout is back (and the background removed)");
+ok(S().current === "" && stage().pages[0].items[0].text === "DEFAULT" && stage().pages[0].grid.width === 4 && !stage().pages[0].background, "Zidoo stops matching: the default layout is back (and the background removed)");
 ok(btn("PLAY").short_press?.cmd_id === "media_player.play_pause" && !btn("DPAD_MIDDLE").short_press && stage().name.en === "Living room", "default buttons and name are back");
 ok(calls.some((c) => c[0] === "PUT" && /zidoo/.test(c[1]) && c[2].cmd_id === "media_player.off"), "with \"turn off\", the Zidoo (only the Zidoo layout used it) is turned off");
+ok(ran.map((x) => x[0].replace(/^Living: /, "")).join() === "leaving Zidoo,switching to the default layout" && ran[1][1][0].set_var === "x", "the steps of the layout it leaves, then the default layout's own steps, run in that order");
 
 // ---- edits to the default activity made between swaps are kept ----
 stage().pages[0].items.push({ type: "text", text: "NEW", location: { x: 0, y: 2 }, size: { width: 1, height: 1 } });
-E.avr.source = "Zidoo"; ly.lastSwap = 0;
+E.avr.source = "Zidoo"; S().lastSwap = 0;
 await ly.refresh();
-E.avr.source = "Shield"; ly.lastSwap = 0;
+E.avr.source = "Shield"; S().lastSwap = 0;
 await ly.refresh();
 ok(stage().pages[0].items.some((it) => it.text === "NEW"), "an icon added to the default layout meanwhile is kept");
 
 // ---- turned off while swapped: put back ----
-E.avr.source = "Zidoo"; ly.lastSwap = 0;
+E.avr.source = "Zidoo"; S().lastSwap = 0;
 await ly.refresh();
-stage().state = "OFF";
+stage().state = "OFF"; ran.length = 0;
 ly.activityOff("uc.main.living");
 await ly.busyP;
-ok(ly.current === "" && stage().pages[0].items[0].text === "DEFAULT", "the default activity turned off: the default layout is put back");
+ok(S().current === "" && stage().pages[0].items[0].text === "DEFAULT" && !ran.length, "the default activity turned off: the default layout is put back (no steps run)");
 await ly.refresh();
-ok(ly.current === "", "no swap while the default activity is off");
+ok(S().current === "", "no swap while the default activity is off");
 
 // ---- a swap cut off halfway is finished after a restart ----
-stage().state = "ON"; ly.lastSwap = 0;
+stage().state = "ON"; S().lastSwap = 0;
 await ly.refresh();
-ly.swapping = "ly_zidoo"; ly.current = ""; ly.save();
-const ly2 = new SmartLayouts({ getCore: () => core, test, file, canBg: () => true });
-ok(ly2.swapping === "ly_zidoo", "a swap that didn't finish is remembered");
+S().swapping = "ly_zidoo"; S().current = ""; ly.save();
+const ly2 = new SmartLayouts({ ...opts, file });
+const S2 = () => ly2.sets[0];
+ok(S2().swapping === "ly_zidoo", "a swap that didn't finish is remembered");
 await ly2.refresh();
-ok(ly2.swapping === null && ly2.current === "ly_zidoo" && stage().pages[0].grid.width === 6, "after a restart it's finished");
+ok(S2().swapping === null && S2().current === "ly_zidoo" && stage().pages[0].grid.width === 6, "after a restart it's finished");
 
 // ---- "stay" and "Put the default back" ----
-ly2.cfg.rules[0].ends = "stay";
-E.avr.source = "Shield"; ly2.lastSwap = 0;
+S2().cfg.rules[0].ends = "stay";
+E.avr.source = "Shield"; S2().lastSwap = 0;
 await ly2.refresh();
-ok(ly2.current === "ly_zidoo", "a layout set to stay stays when its condition ends");
-await ly2.restore();
-ly2.lastSwap = 0; E.avr.source = "Zidoo";
+ok(S2().current === "ly_zidoo", "a layout set to stay stays when its condition ends");
+await ly2.restore("ls_living");
+S2().lastSwap = 0; E.avr.source = "Zidoo";
 await ly2.refresh();
-ok(ly2.current === "" && ly2.paused, "Put the default back: the default layout, and no swaps until the activity is turned off");
+ok(S2().current === "" && S2().paused, "Put the default back: the default layout, and no swaps until the activity is turned off");
 
 // ---- a borrowed activity that gained a page ----
 A["uc.main.zidoo"].pages.push({ page_id: "z2" });
-const ly3 = new SmartLayouts({ getCore: () => core, test, file: file + "3", canBg: () => true });
-ly3.cfg = { ...v.cfg }; ly3.snap = ly2.snap;
-await ly3.refresh();
-ok(ly3.current === "" && /2 pages/.test(ly3.status.error || ""), "a layout whose activity now has two pages isn't used, with a message");
+const ly3 = new SmartLayouts({ ...opts, file: file + "3" });
+r = await ly3.replace(one({ stage: "uc.main.living", rules: [{ ...ZID }] }).cfg);
+ok(r.errors.some((e) => /2 pages/.test(e)), "a layout whose activity now has two pages can't be saved");
 
 // ---- the controls-only mode never touches devices ----
 A["uc.main.zidoo"].pages.pop();
-ly3.cfg = { ...v.cfg, rules: [{ ...v.cfg.rules[0], mode: "controls", turnOff: false }] }; ly3.failed = null;
+r = await ly3.replace(one({ stage: "uc.main.living", rules: [{ ...ZID, mode: "controls", enter: [], leave: [] }] }).cfg);
+await ly3.busyP;
 calls.length = 0;
+ly3.sets[0].lastSwap = 0;
 await ly3.refresh();
-ok(ly3.current === "ly_zidoo" && !calls.some((c) => c[0] === "PUT"), "\"Just the screen and buttons\": no device commands");
+ok(!r.errors.length && ly3.sets[0].current === "ly_zidoo" && !calls.some((c) => c[0] === "PUT"), "\"Just the screen and buttons\": no device commands " + r.errors.join());
+A["uc.main.zidoo"].pages.push({ page_id: "z2" });
+const ly4 = new SmartLayouts({ ...opts, file: file + "4" });
+ly4.sets = ly3.sets; ly4.sets[0].o = ly4.o; ly4.sets[0].lastSwap = 0; ly4.sets[0].current = ""; ly4.sets[0].failed = null;
+await ly4.refresh();
+ok(ly4.sets[0].current === "" && /2 pages/.test(ly4.sets[0].status.error || ""), "a layout whose activity gained a page later isn't used, with a message");
+A["uc.main.zidoo"].pages.pop();
+
+// ---- a custom power-off, and a second Smart Layout ----
+stage().state = "OFF"; await ly3.refresh(); stage().state = "ON";
+r = await ly3.replace(validateLayouts({ sets: [
+  { id: "ls_living", name: "Living", stage: "uc.main.living", rules: [{ ...ZID, enter: [], leave: [], power: "custom", powerOff: [{ cmd: "media_player.off", entity: "zidoo" }, { delay: 500 }, { cmd: "media_player.off", entity: "projector" }] }] },
+  { id: "ls_bed", name: "Bed", stage: "uc.main.bed", rules: [{ id: "ly_radio", name: "Radio", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.radio" }] }] }).cfg);
+await ly3.busyP;
+ok(!r.errors.length && A["uc.main.living"].options.included_entities.some((x) => x.entity_id === "projector"), "a device used only in a custom power-off is added to the default activity: " + r.errors.join());
+ly3.sets.forEach((x) => (x.lastSwap = 0));
+await ly3.refresh();
+ok(JSON.stringify(stage().options.sequences.off) === JSON.stringify(toSequence([{ cmd: "media_player.off", entity: "zidoo" }, { delay: 500 }, { cmd: "media_player.off", entity: "projector" }])), "custom power-off: exactly the steps you set");
+ok(ly3.sets[1].current === "" && A["uc.main.bed"].pages[0].items[0].text === "BED", "the Bedroom Smart Layout waits: Bedroom isn't on (or on screen)");
+A["uc.main.bed"].state = "ON"; screen = "uc.main.bed";
+await ly3.refresh();
+ok(ly3.sets[1].current === "ly_radio" && A["uc.main.bed"].pages[0].items[0].text === "RADIO" && ly3.sets[0].current === "ly_zidoo", "Bedroom on screen: its own layout changes; Living room's stays as it was");
+ok(ly3.view().sets.length === 2 && ly3.view().sets[1].status.onScreen && !ly3.view().sets[0].status.onScreen, "the builder sees both, and which is on screen");
+
+// ---- the dev12 file is read as one Smart Layout ----
+const f5 = file + "5";
+fs.writeFileSync(f5, JSON.stringify({ stage: "uc.main.living", rename: true, rules: [{ id: "ly_zidoo", name: "Zidoo", if: true, from: "uc.main.zidoo" }], snap: { name: "Living room" }, current: "ly_zidoo", swapping: null }));
+const ly5 = new SmartLayouts({ ...opts, file: f5 });
+ok(ly5.sets.length === 1 && ly5.sets[0].stage === "uc.main.living" && ly5.sets[0].current === "ly_zidoo" && ly5.sets[0].cfg.rules[0].power === "auto", "a dev12 setup is kept (as one Smart Layout)");
 
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);
