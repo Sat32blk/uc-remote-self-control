@@ -129,8 +129,11 @@ export function vActions(list, path, errs, ctx) {
       if (typeof a.run !== "string" || !ID_RE.test(a.run)) errs.push(`${p}.run: pick a Smart Control`);
     } else if ("show" in a) {
       checkShowStep(a, p, errs);
+    } else if ("layout" in a) {
+      if (typeof a.layout !== "string" || !/^ls_[a-z0-9_]{1,40}$/.test(a.layout)) errs.push(`${p}.layout: pick a Smart Layout`);
+      if (!(a.to === "" || ["next", "prev", "auto"].includes(a.to) || (typeof a.to === "string" && /^ly_[a-z0-9_]{1,40}$/.test(a.to)))) errs.push(`${p}.to: pick a layout, next, prev, auto or "" (the default one)`);
     } else if (!("stop" in a)) {
-      errs.push(`${p}: unknown step (use cmd, self, page, display, show, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
+      errs.push(`${p}: unknown step (use cmd, self, page, display, show, layout, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
     }
   });
 }
@@ -349,6 +352,9 @@ export class SmartEngine {
         if (!/^no page |^no activity on screen/.test(e.message)) throw e;
         trail.push(`${e.message}, page jump skipped`);
       }
+    } else if (a.layout) {
+      if (!this.self.layout) throw new Error("Smart Layouts aren't available");
+      trail.push(await this.self.layout(a));
     } else if (a.show) {
       if (!this.self.show) throw new Error("showing on the remote isn't available");
       trail.push(await this.self.show(a));

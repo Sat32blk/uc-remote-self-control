@@ -198,5 +198,56 @@ fs.writeFileSync(f5, JSON.stringify({ stage: "uc.main.living", rename: true, rul
 const ly5 = new SmartLayouts({ ...opts, file: f5 });
 ok(ly5.sets.length === 1 && ly5.sets[0].stage === "uc.main.living" && ly5.sets[0].current === "ly_zidoo" && ly5.sets[0].cfg.rules[0].power === "auto", "a dev12 setup is kept (as one Smart Layout)");
 
+// ---- picking a layout with a button ("Change layout" step) ----
+{
+  const { vActions } = await import("../src/bin/smart.js");
+  const ve = []; vActions([{ layout: "ls_living", to: "next" }, { layout: "ls_living", to: "" }, { layout: "ls_living", to: "ly_zidoo" }, { layout: "ls_living", to: "auto" }], "s", ve, { resolvable: () => true, selfKnown: () => true });
+  ok(!ve.length, "the Change layout step is accepted: " + ve.join("; "));
+  const vb = []; vActions([{ layout: "x", to: "next" }, { layout: "ls_a", to: "sideways" }], "s", vb, { resolvable: () => true, selfKnown: () => true });
+  ok(vb.length === 2, "a bad Change layout step is refused: " + vb.join("; "));
+}
+A["uc.main.bed"].state = "OFF";
+for (const k of Object.keys(A)) if (k !== "uc.main.living") A[k].state = "OFF";
+stage().state = "OFF"; await ly3.refresh(); stage().state = "ON"; screen = "uc.main.living";
+r = await ly3.replace(validateLayouts({ sets: [{ id: "ls_living", name: "Living", stage: "uc.main.living", rules: [
+  { id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "steps", enter: [{ cmd: "media_player.on", entity: "zidoo" }] },
+  { id: "ly_radio", name: "Radio", if: "manual", from: "uc.main.radio" }] }] }).cfg);
+await ly3.busyP;
+const L = () => ly3.sets[0];
+ok(!r.errors.length, "a layout without a condition (button only) can be saved: " + r.errors.join("; "));
+E.avr.source = "Shield"; L().lastSwap = 0;
+await ly3.refresh();
+ok(L().current === "" && L().status.conds.ly_radio === false, "a button-only layout never matches by itself");
+ran.length = 0; calls.length = 0;
+let said = await ly3.pick("ls_living", "next");
+await ly3.busyP;
+ok(L().current === "ly_zidoo" && /Zidoo/.test(said), "next: from the default layout to the first one");
+ok(ran.length === 1 && ran[0][1][0].entity === "zidoo" && !calls.some((c) => c[0] === "PUT"), "\"my own steps\": only the layout's steps run, no automatic device commands");
+await ly3.pick("ls_living", "next"); await ly3.busyP;
+ok(L().current === "ly_radio", "next again: the button-only layout");
+await ly3.pick("ls_living", "next"); await ly3.busyP;
+ok(L().current === "", "next again: back round to the default layout");
+await ly3.pick("ls_living", "prev"); await ly3.busyP;
+ok(L().current === "ly_radio", "previous: the last layout");
+L().lastSwap = 0; await ly3.refresh();
+ok(L().current === "ly_radio" && ly3.view().sets[0].manual === "ly_radio", "a picked layout holds while the conditions stay the same");
+E.avr.source = "Zidoo"; L().lastSwap = 0; await ly3.refresh();
+ok(L().current === "ly_zidoo" && !L().manual, "the conditions change (Zidoo matches): they take over again");
+await ly3.pick("ls_living", ""); await ly3.busyP;
+ok(L().current === "", "the default layout can be picked even while a layout matches");
+await ly3.pick("ls_living", "auto"); await ly3.busyP;
+ok(L().current === "ly_zidoo", "automatic again: back to what the conditions pick");
+screen = "uc.main.radio";
+said = await ly3.pick("ls_living", "ly_radio"); await ly3.busyP;
+ok(L().current === "ly_zidoo" && /when you open it again/.test(said), "picked while another activity is on screen: shown when you open it again");
+screen = "uc.main.living"; L().lastSwap = 0; await ly3.refresh();
+ok(L().current === "ly_radio", "…and it is");
+stage().state = "OFF"; await ly3.refresh();
+ok(!L().manual && L().current === "", "turning the activity off forgets the pick");
+let threw = ""; try { await ly3.pick("ls_living", "next"); } catch (e) { threw = e.message; }
+ok(/isn't on/.test(threw), "a pick while the default activity is off says so");
+threw = ""; try { await ly3.pick("ls_nope", "next"); } catch (e) { threw = e.message; }
+ok(/no Smart Layout/.test(threw), "an unknown Smart Layout says so");
+
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);

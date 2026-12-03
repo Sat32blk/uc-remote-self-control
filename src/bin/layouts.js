@@ -18,7 +18,11 @@
 //              enter: [steps], leave: [steps], power: "auto"|"custom", powerOff: [ {cmd, entity, params?} | {delay} ] } ],
 //   snap: { name, page_id, grid, items, background, buttons, on, off, entities, at },   the default layout
 //   current: "" | <rule id>,  swapping: null | "" | <rule id> (a swap that didn't finish) }
-// Steps are Smart Control steps (run by the smart engine).
+// if: "manual" = no condition: only shown when picked with a "Change layout" step.
+// Steps are Smart Control steps (run by the smart engine). mode "steps": no automatic device handling, only
+// the layout's own steps (the builder starts them from its activity's start sequence).
+// A "Change layout" step ({ layout: <set id>, to: <rule id> | "" | "next" | "prev" | "auto" }) picks a layout
+// by hand: it holds until you pick again, pick "auto", turn the activity off, or the conditions pick another layout.
 import { vCond } from "./smart.js";
 import { takeTouched } from "./core.js";
 import { readJson, writeText } from "./safefile.js";
@@ -78,11 +82,11 @@ export function validateLayouts(body, ctx = {}) {
       if (!ID_RE.test(rid)) errors.push(`${at}: id must look like ly_name`);
       if (ruleIds.has(rid)) errors.push(`${at}: two layouts have the id ${rid}`);
       ruleIds.add(rid);
-      if (r?.if === undefined) errors.push(`${at}: needs a condition`); else cond(r.if, at, errors);
+      if (r?.if === undefined) errors.push(`${at}: needs a condition (or "manual": only with a Change layout step)`); else if (r.if !== "manual") cond(r.if, at, errors);
       const from = str(r?.from, 200);
       if (!from) errors.push(`${at}: pick the activity whose screen and buttons it uses`);
       else if (stages.has(from)) errors.push(`${at}: pick an activity that isn't a Smart Layout's default activity`);
-      const mode = r?.mode === "devices" ? "devices" : "controls";
+      const mode = ["devices", "steps"].includes(r?.mode) ? r.mode : "controls";
       const ends = r?.ends === "stay" ? "stay" : "back";
       const power = r?.power === "custom" ? "custom" : "auto";
       const powerOff = power === "custom" ? vSteps(r?.powerOff, `${at}, power off`, errors, ctx.vActions) : [];
@@ -103,6 +107,9 @@ export const seqEntities = (seq) => [...new Set((seq || []).filter((s) => s?.typ
 const isPower = (cmd) => /(^|\.)(on|off|toggle|power_on|power_off|power_toggle|turn_on|turn_off)$/i.test(cmd || "") || /^(POWER|POWER_ON|POWER_OFF|POWER_TOGGLE|ON|OFF)$/i.test(cmd || "");
 const OFF_STATES = new Set(["OFF", "STANDBY", "UNAVAILABLE", "UNKNOWN", ""]);
 
+/** Does a layout's condition match? ("manual" never does: it's only picked with a button.) */
+const matches = async (r, test, cache) => { if (r.if === "manual") return false; try { return !!(await test(r.if, cache)); } catch { return false; } };
+
 /** One Smart Layout: a default activity and its layouts. */
 export class LayoutSet {
   constructor(cfg, saved, o) {
@@ -112,6 +119,7 @@ export class LayoutSet {
     this.current = typeof saved?.current === "string" ? saved.current : "";
     this.swapping = saved?.swapping ?? null;
     this.paused = false; // "Put the default back" pressed: no swaps until the default activity is turned off
+    this.manual = null; // { target, win }: picked with a "Change layout" step; holds while the conditions pick `win`
     this.status = { stageOn: false, onScreen: false, conds: {}, error: null, at: null, ms: null, history: [] };
     this.lastSwap = 0;
     this.failed = null;
@@ -143,14 +151,14 @@ export class LayoutSet {
     const conds = {};
     let win = null;
     for (const r of this.cfg.rules) {
-      let ok = false;
-      try { ok = !!(await test(r.if, cache)); } catch { ok = false; }
+      const ok = await matches(r, test, cache);
       conds[r.id] = ok;
       if (ok && !win) win = r;
     }
     this.status.conds = conds;
     if (!on) {
       this.paused = false;
+      this.manual = null;
       if (this.current !== "" || this.swapping !== null) await this.swap("", { devices: false, why: "the default activity is off" });
       return;
     }
@@ -158,7 +166,11 @@ export class LayoutSet {
     if (!seen && this.swapping === null) return;
     if (this.paused || !this.cfg.rules.length && this.swapping === null && this.current === "") return;
     const cur = this.rule(this.current);
-    const target = win ? win.id : cur?.ends === "stay" ? cur.id : "";
+    let target = win ? win.id : cur?.ends === "stay" ? cur.id : "";
+    if (this.manual) {
+      if (this.manual.win === (win?.id ?? "")) target = this.manual.target; // picked by hand: holds until the conditions change
+      else this.manual = null;
+    }
     if (target === this.current && this.swapping === null) return;
     const t = now();
     if (this.failed?.target === target && t - this.failed.at < 10000) return; // don't hammer the remote after an error
@@ -166,7 +178,8 @@ export class LayoutSet {
       if (!this.retry) this.retry = setTimeout(() => { this.retry = null; this.o.again(); }, LY_MIN_SWAP_MS - (t - this.lastSwap) + 20);
       return;
     }
-    await this.swap(target, { devices: seen, why: win ? `"${win.name}" matches` : cur ? `"${cur.name}" stopped matching` : "nothing matches" });
+    const why = this.manual ? "picked with a button" : win ? `"${win.name}" matches` : cur ? `"${cur.name}" stopped matching` : "nothing matches";
+    await this.swap(target, { devices: seen, why });
   }
 
   /** Reads the default activity as it is now: its page, buttons, sequences, devices, name. */
@@ -341,6 +354,24 @@ export class LayoutSet {
     }
   }
 
+  /** A "Change layout" step: to = a layout id, "" (the default one), "next", "prev" or "auto" (follow the conditions again). */
+  async pick(to, test) {
+    const ids = ["", ...this.cfg.rules.map((r) => r.id)];
+    if (to === "auto") { this.manual = null; this.paused = false; return `${this.cfg.name}: layouts follow the conditions again`; }
+    let target = to;
+    if (to === "next" || to === "prev") {
+      const i = Math.max(0, ids.indexOf(this.manual?.target ?? this.current));
+      target = ids[(i + (to === "next" ? 1 : ids.length - 1)) % ids.length];
+    } else if (!ids.includes(to)) throw new Error(`${this.cfg.name} has no layout ${to}`);
+    // which layout the conditions pick now: the pick holds until that changes
+    const cache = new Map();
+    let win = "";
+    for (const r of this.cfg.rules) if (await matches(r, test, cache)) { win = r.id; break; }
+    this.manual = { target, win };
+    this.paused = false;
+    return `${this.cfg.name}: ${target ? this.rule(target)?.name : "the default layout"}`;
+  }
+
   /** "Put the default back": the default layout now, and no swaps until the default activity is turned off. */
   async restore() {
     const r = await this.swap("", { devices: false, why: "put back from the builder" });
@@ -349,8 +380,8 @@ export class LayoutSet {
   }
 
   view() {
-    return { ...this.cfg, current: this.current, swapping: this.swapping, paused: this.paused,
-      snap: this.snap ? { name: this.snap.name, at: this.snap.at } : null, status: this.status };
+    return { ...this.cfg, current: this.current, swapping: this.swapping, paused: this.paused, manual: this.manual?.target ?? null,
+      snap: this.snap ? { name: this.snap.name, at: this.snap.at, on: this.snap.on, off: this.snap.off } : null, status: this.status };
   }
 }
 
@@ -462,6 +493,21 @@ export class SmartLayouts {
     this.save();
     this.refresh();
     return { errors, notes };
+  }
+
+  /** A "Change layout" step. Returns what it did (for the step's log). */
+  async pick(id, to) {
+    const s = this.set(id);
+    if (!s) throw new Error(`no Smart Layout ${id}`);
+    if (to !== "auto") {
+      const core = this.o.getCore();
+      const on = core ? (await core.get(`/entities/${enc(s.stage)}`).catch(() => null))?.attributes?.state === "ON" : false;
+      if (!on) throw new Error(`${s.cfg.name}: its default activity isn't on`);
+    }
+    const said = await s.pick(to, this.o.test);
+    s.lastSwap = 0; // a button press shouldn't wait
+    this.refresh();
+    return to !== "auto" && this.o.onScreen() !== s.stage ? said + " (shown when you open it again)" : said;
   }
 
   /** "Put the default back" for one Smart Layout. */

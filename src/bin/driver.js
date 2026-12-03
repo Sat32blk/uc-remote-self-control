@@ -368,6 +368,11 @@ const selfApi = {
   // "Go to page" step: activity null = the one on screen
   // "Show on a display" step: messages one after another on a display sensor
   // "Show on the remote" step (firmware 2.14+): pops one of this integration's web views up
+  // "Change layout" step: picks a Smart Layout's layout by hand
+  async layout(a) {
+    if (!smartLayouts) throw new Error("Smart Layouts not ready");
+    return smartLayouts.pick(a.layout, a.to ?? "");
+  },
   async show(a) {
     if (!remotePages) throw new Error("remote pages not ready");
     if (!webviewEntities.length) throw new Error("the remote can't show web views (it needs firmware 2.14 or newer)");
@@ -1911,7 +1916,18 @@ const webServer = startWebServer({
     go: (activity, page) => pageJumper.goTo(activity || null, page)
   },
   layoutsApi: {
-    get: async (fresh) => ({ ...smartLayouts.view(), activities: (await awActivities(fresh)).map((a) => ({ id: a.id, name: a.name, pages: a.pages.length })) }),
+    // each one-page activity with its start and power-off sequences: the builder starts a layout's own steps from them
+    get: async (fresh) => {
+      const list = [];
+      for (const a of await awActivities(fresh)) {
+        const x = { id: a.id, name: a.name, pages: a.pages.length };
+        if (x.pages === 1) {
+          try { const full = await core.get(`/activities/${encodeURI(a.id)}`); x.on = full?.options?.sequences?.on || []; x.off = full?.options?.sequences?.off || []; } catch { x.on = []; x.off = []; }
+        }
+        list.push(x);
+      }
+      return { ...smartLayouts.view(), activities: list };
+    },
     status: () => smartLayouts.view(),
     save: async (body) => {
       const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
