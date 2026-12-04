@@ -15,7 +15,12 @@
 // Network drop-outs: while a device a condition reads is unavailable (or can't be read), nothing changes; and a
 // change only happens once the conditions have pointed at the new layout for `settle` seconds (default 3), so a
 // receiver that blinks off the network for a moment doesn't flip the layout and back. Change layout steps are
-// at once. Turning the activity off runs its own power-off, then the
+// at once.
+//
+// Layout buttons: per Smart Layout, keys and on-screen buttons that change the layout (next / previous, the
+// default one, or one layout). Each is a button entity of this integration ("lyb_…"); the integration puts it
+// on every layout as it's loaded: the physical key over the layout's own mapping, the on-screen button in a free
+// spot on its page. They're never part of the saved default layout. Turning the activity off runs its own power-off, then the
 // active layout's power-off stop steps for devices that power-off doesn't cover, and always puts the default
 // layout back.
 //
@@ -25,7 +30,8 @@
 // pages any page change jumps back to page 1, so only one-page activities take part.
 //
 // Config (layouts.json): { sets: [ SET ] }
-// SET: { id: "ls_…", name, stage: <activity id>, settle: 3 (seconds a change must hold),
+// SET: { id: "ls_…", name, stage: <activity id>, settle: 0.5 (seconds a change must hold),
+//   buttons: [ { to: "next"|"prev"|""|<rule id>, key: "RED"|…|"", press: "short_press"|"long_press", screen: bool } ],
 //   rules: [ { id: "ly_…", name, if: COND | "manual", from: <activity id>, mode: "steps"|"controls", ends: "back"|"stay", start: [steps], stop: [steps] } ],
 //   snap: { name, page_id, grid, items, background, buttons, on, off, entities, at },   the default layout
 //   current: "" | <rule id>,  swapping: null | "" | <rule id> (a swap that didn't finish) }
@@ -35,10 +41,14 @@
 import { vCond } from "./smart.js";
 import { takeTouched } from "./core.js";
 import { readJson, writeText } from "./safefile.js";
+import { freeSpot } from "./returnbtn.js";
 
 export const LY_LIMITS = { sets: 8, rules: 12, steps: 30, name: 40 };
-export const LY_MIN_SWAP_MS = Number(process.env.UC_SELF_LY_SWAP_MS ?? 1500);
-export const LY_SETTLE = 3; // seconds the conditions must point at a new layout before it changes
+export const LY_MIN_SWAP_MS = Number(process.env.UC_SELF_LY_SWAP_MS ?? 500);
+export const LY_SETTLE = 0.5; // seconds the conditions must point at a new layout before it changes
+export const LY_BUTTONS = 8;
+/** The short id of a layout button's entity: lyb_<set>_<next|prev|home|layout>. */
+export const layoutButtonId = (setId, to) => `lyb_${setId.replace(/^ls_/, "")}_${to === "" ? "home" : to.replace(/^ly_/, "")}`;
 const SET_RE = /^ls_[a-z0-9_]{1,40}$/;
 const ID_RE = /^ly_[a-z0-9_]{1,40}$/;
 const PRESSES = ["short_press", "long_press", "double_press"];
@@ -101,9 +111,24 @@ export function validateLayouts(body, ctx = {}) {
         start: steps ? vSteps(r?.start ?? r?.enter, `${at}, start steps`, errors, ctx.vActions) : [],
         stop: steps ? vSteps(r?.stop, `${at}, stop steps`, errors, ctx.vActions) : [] };
     });
+    const blist = Array.isArray(s?.buttons) ? s.buttons : [];
+    if (blist.length > LY_BUTTONS) errors.push(`${sat}: at most ${LY_BUTTONS} layout buttons`);
+    const keysUsed = new Set();
+    const buttons = blist.slice(0, LY_BUTTONS).map((b, bi) => {
+      const at = `${sat}, layout button ${bi + 1}`;
+      const to = typeof b?.to === "string" ? b.to : "next";
+      if (!(["next", "prev", ""].includes(to) || rules.some((r) => r.id === to))) errors.push(`${at}: pick what it changes to`);
+      const key = typeof b?.key === "string" ? b.key.trim().toUpperCase() : "";
+      if (key && !/^[A-Z0-9_]{2,24}$/.test(key)) errors.push(`${at}: "${key}" isn't a key name`);
+      const press = ["short_press", "long_press", "double_press"].includes(b?.press) ? b.press : "long_press";
+      if (key) { const k = key + "/" + press; if (keysUsed.has(k)) errors.push(`${at}: ${key} (${press.replace("_", " ")}) is already a layout button`); keysUsed.add(k); }
+      const screen = !!b?.screen;
+      if (!key && !screen) errors.push(`${at}: pick a key, on screen, or both`);
+      return { to, key, press, screen };
+    });
     const settle = s?.settle === undefined ? LY_SETTLE : Number(s.settle);
     if (!Number.isFinite(settle) || settle < 0 || settle > 60) errors.push(`${sat}: wait before changing must be 0 to 60 seconds`);
-    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, rules };
+    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, buttons, rules };
   });
   return { errors, cfg: { sets } };
 }
@@ -274,14 +299,39 @@ export class LayoutSet {
     // (a name still showing a layout, "Watch TV - Roku", is read as "Watch TV")
     let name = nameOf(a?.name);
     for (const r of this.cfg.rules) if (r.name && name.endsWith(` - ${r.name}`)) { name = name.slice(0, -(r.name.length + 3)); break; }
+    // without the layout buttons (they're put on every layout, never part of the default one)
+    const mine = (c) => this.ours(c?.entity_id);
+    const buttons = (o.button_mapping || []).map((b) => Object.fromEntries(Object.entries(b).filter(([k, v]) => k === "button" || !mine(v))));
     this.snap = {
-      name, page_id: p.page_id, grid: p.grid || { width: 4, height: 6 }, items: p.items || [], background: p.background || null,
-      buttons: o.button_mapping || [], on: o.sequences?.on || [],
+      name, page_id: p.page_id, grid: p.grid || { width: 4, height: 6 }, items: (p.items || []).filter((it) => !mine(it.command)), background: p.background || null,
+      buttons, on: o.sequences?.on || [],
       // (dev15 could put your own power-off on the activity: its own one is what was saved before)
       off: this.cfg.power === "custom" && this.snap?.off ? this.snap.off : o.sequences?.off || [],
-      entities: (o.included_entities || []).map((x) => x.entity_id).filter(Boolean), at: new Date(this.o.now()).toISOString()
+      entities: (o.included_entities || []).map((x) => x.entity_id).filter((id) => id && !this.ours(id)), at: new Date(this.o.now()).toISOString()
     };
     return this.snap;
+  }
+
+  /** One of the layout buttons' entities (lyb_…). */
+  ours(id) { return typeof id === "string" && id.startsWith(`${this.o.prefix}lyb_`); }
+  buttonEntity(to) { return this.o.prefix + layoutButtonId(this.id, to); }
+  /** The label on a layout's on-screen button. */
+  buttonLabel(to) { return to === "next" ? "Layout ▶" : to === "prev" ? "◀ Layout" : to === "" ? this.base() : this.rule(to)?.name || to; }
+
+  /** A layout with the layout buttons on it: keys over its own mapping, on-screen buttons in free spots. */
+  withButtons(src, notes) {
+    const list = this.cfg.buttons || [];
+    if (!list.length) return src;
+    const command = (b) => ({ entity_id: this.buttonEntity(b.to), cmd_id: "button.push" });
+    const map = new Map((src.buttons || []).map((b) => [b.button, { ...b }]));
+    for (const b of list) if (b.key) map.set(b.key, { ...(map.get(b.key) || { button: b.key }), [b.press]: command(b) });
+    const items = [...(src.items || [])];
+    for (const b of list.filter((x) => x.screen)) {
+      const wide = freeSpot(src.grid, items, 2, 1), spot = wide || freeSpot(src.grid, items, 1, 1);
+      if (!spot) { notes.push(`no free spot for the "${this.buttonLabel(b.to)}" button on ${src.name}'s page`); continue; }
+      items.push({ type: "text", text: this.buttonLabel(b.to), location: spot, size: { width: wide ? 2 : 1, height: 1 }, command: command(b) });
+    }
+    return { ...src, items, buttons: [...map.values()] };
   }
 
   /** What a layout looks like: "" = the default one (the snapshot), else the layout's activity as it is now. */
@@ -327,10 +377,10 @@ export class LayoutSet {
       // the default layout as the user left it: taken again each time we leave it (edits made meanwhile are kept)
       if (leaving === "" && this.swapping === null && target !== "") await this.takeSnap(core);
       const prev = await this.source(core, leaving).catch(() => null);
-      const src = await this.source(core, target);
+      const src = this.withButtons(await this.source(core, target), notes);
       this.swapping = target;
       this.save();
-      await this.include(core, src.entities);
+      await this.include(core, [...src.entities, ...(this.cfg.buttons || []).map((b) => this.buttonEntity(b.to))]);
 
       // 1. the page
       const pages = (await core.get(`/activities/${enc(stage)}/ui/pages`)) || [];
@@ -477,10 +527,10 @@ export class SmartLayouts {
    * @param o.canBg      () => boolean   the remote knows page backgrounds (firmware 2.14+)
    * @param o.busy       (activity) => string|null   why an activity can't be a default one (another feature rewrites its page)
    */
-  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, now = () => Date.now(), log = () => {}, warn = () => {} }) {
+  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, prefix = "self_control.main.", now = () => Date.now(), log = () => {}, warn = () => {} }) {
     this.file = file;
     this.busy = busy;
-    this.o = { getCore, test, runSteps, onScreen, canBg, now, log, warn, save: () => this.save(), again: () => this.refresh() };
+    this.o = { getCore, test, runSteps, onScreen, canBg, prefix, now, log, warn, save: () => this.save(), again: () => this.refresh() };
     this.sets = [];
     this.busyP = Promise.resolve();
     this.soon = null;
@@ -492,7 +542,7 @@ export class SmartLayouts {
     try { d = readJson(this.file); } catch { return; } // first start
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
-    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, ...(s.power === "custom" ? { power: "custom" } : {}),
+    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, buttons: s.buttons || [], ...(s.power === "custom" ? { power: "custom" } : {}),
       rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {
@@ -553,6 +603,12 @@ export class SmartLayouts {
     // default activities back to themselves before anything changes
     for (const s of this.sets) {
       const c = cfg.sets.find((x) => x.id === s.id);
+      // no longer a Smart Layout (or another default activity): its own layout back, without the layout buttons
+      if ((!c || c.stage !== s.stage) && s.snap && (s.cfg.buttons || []).length) {
+        s.cfg = { ...s.cfg, buttons: [] };
+        const r = await s.swap("", { devices: false, why: "Smart Layouts saved" });
+        if (!r.ok) notes.push(`"${s.cfg.name}": couldn't take the layout buttons off: ${r.error}`);
+      }
       const keep = c && c.stage === s.stage && (s.current === "" || c.rules.some((r) => r.id === s.current));
       if ((s.current !== "" || s.swapping !== null) && !keep) {
         const r = await s.swap("", { devices: false, why: "Smart Layouts saved" });
@@ -577,6 +633,13 @@ export class SmartLayouts {
       try {
         if (s.current === "" || !s.snap) await s.takeSnap(core);
         const added = await s.include(core, devs.get(s.id) || []);
+        // the layout buttons on what's shown now (the default layout: on it straight away)
+        if (s.current === "" && s.swapping === null) {
+          const last = s.lastSwap, hist = s.status.history;
+          const r = await s.swap("", { devices: false, why: "layout buttons" });
+          s.lastSwap = last; s.status.history = hist; // not a change of layout
+          if (r.ok && r.notes?.length) notes.push(...r.notes.map((n) => `"${s.cfg.name}": ${n}`));
+        }
         if (added.length) notes.push(`"${s.cfg.name}": ${added.length} device${added.length > 1 ? "s" : ""} added to the default activity, so the layouts' buttons and pages can use ${added.length > 1 ? "them" : "it"}`);
       } catch (e) { errors.push(`"${s.cfg.name}": ${e.message}`); }
     }

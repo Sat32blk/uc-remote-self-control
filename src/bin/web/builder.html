@@ -4631,10 +4631,10 @@ const lyStepsOut = (list) => (list || []).map(stepOut);
 const lySeqSteps = (seq) => (seq || []).map((x) => (x?.type === "delay" ? { delay: Number(x.delay) || 0 } : x?.type === "command" && x.command?.entity_id ? { cmd: x.command.cmd_id, entity: x.command.entity_id, ...(x.command.params && Object.keys(x.command.params).length ? { params: x.command.params } : {}) } : null))
   .filter(Boolean).map((a) => stepIn(a, {}));
 const lyAct = (id) => LY.acts.find((a) => a.id === id) || null;
-const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", settle: Number.isFinite(s.settle) ? s.settle : 3,
+const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", settle: Number.isFinite(s.settle) ? s.settle : 0.5, buttons: (s.buttons || []).map((b) => ({ ...b })),
   rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, ...(r.if === "manual" ? { join: "all", conds: [] } : awCondsIn(r.if)), from: r.from, mode: r.mode === "controls" ? "controls" : "steps", legacy: r.mode === "devices", noStop: !Array.isArray(r.stop), ends: r.ends || "back", start: lySteps(r.start ?? r.enter), stop: lySteps(r.stop) })) }));
 function lyOut() {
-  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, settle: s.settle, rules: s.rules.map((r) => {
+  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, settle: s.settle, buttons: s.buttons.map((b) => ({ to: b.to, key: b.key || "", press: b.press || "long_press", screen: !!b.screen })), rules: s.rules.map((r) => {
     const conds = r.conds.map(condOut);
     return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends,
       start: r.mode === "steps" ? lyStepsOut(r.start) : [], stop: r.mode === "steps" ? lyStepsOut(r.stop) : [] };
@@ -4818,13 +4818,13 @@ function renderLY() {
       el("li", {}, el("b", {}, "Start steps"), " run when a layout becomes active (what it adds to the default activity); ", el("b", {}, "stop steps"), " when it stops (back to the default activity)."),
       el("li", {}, "From one layout straight to another, the first one's stop steps leave out the devices the next one uses, and the next one's start steps leave out what the first one already did. A device that's already on is never powered on again."),
       el("li", {}, "The default activity's own start and power-off sequences are used as they are. Turning it off runs its power-off, then the active layout's power-off stop steps for the devices that doesn't cover, and always puts its own layout back."),
-      el("li", {}, "Network drop-outs: nothing changes while a device a condition reads is unavailable, and a change only happens once the conditions have pointed at the new layout for the wait you set (3 s by default)."),
+      el("li", {}, "Network drop-outs: nothing changes while a device a condition reads is unavailable, and a change only happens once the conditions have pointed at the new layout for the wait you set (half a second by default)."),
       el("li", {}, "Only one-page activities take part (on several pages any change jumps back to page 1). Layouts only change while the default activity is the one you're using."),
-      el("li", {}, "Pick a layout by hand with a ", el("b", {}, "Change layout"), " step (Smart Control, trigger or Smart Launcher). Used right after starting the activity, it waits for it.")));
+      el("li", {}, "Change the layout by hand with ", el("b", {}, "Layout buttons"), " (a key or an on-screen button, on every layout), or a ", el("b", {}, "Change layout"), " step (Smart Control, trigger or Smart Launcher; used right after starting the activity, it waits for it).")));
   const pick = el("div", { class: "row lysets", role: "tablist", "aria-label": "Smart Layouts" },
     ...LY.sets.map((s, i) => el("button", { type: "button", role: "tab", class: "small" + (i === LY.at ? " primary" : ""), "aria-selected": i === LY.at ? "true" : "false", on: { click: () => { LY.at = i; renderLY(); } } },
       lyActName(s.stage) || `Smart Layout ${i + 1}`, lyView(s)?.status?.onScreen ? " ●" : "")),
-    LY.sets.length < (LY.view.limits?.sets || 8) ? el("button", { type: "button", class: "small ghost", id: "ly-new", on: { click: () => { LY.sets.push({ id: "ls_" + Date.now().toString(36), name: "", stage: "", settle: 3, rules: [] }); LY.at = LY.sets.length - 1; renderLY(); } } }, "+ New Smart Layout") : "");
+    LY.sets.length < (LY.view.limits?.sets || 8) ? el("button", { type: "button", class: "small ghost", id: "ly-new", on: { click: () => { LY.sets.push({ id: "ls_" + Date.now().toString(36), name: "", stage: "", settle: 0.5, buttons: [], rules: [] }); LY.at = LY.sets.length - 1; renderLY(); } } }, "+ New Smart Layout") : "");
   const s = lySet();
   const parts = [intro, pick];
   if (!s) parts.push(el("p", { class: "empty" }, "No Smart Layouts yet. Make one with ", el("b", {}, "+ New Smart Layout"), "."));
@@ -4836,17 +4836,32 @@ function renderLY() {
       (v) => { s.stage = v; s.name = lyActName(v); renderLY(); }, "Default activity");
     const step1 = el("section", { class: "card awstep lystep" }, el("h2", {}, el("span", { class: "awnum" }, "1"), " The default activity"),
       el("div", { class: "fields" }, field("ly-stage", "Activity you open (one page)", stageSel),
-        field("ly-settle", "Wait before changing layouts", select("ly-settle", [[0, "No wait"], [1, "1 s"], [2, "2 s"], [3, "3 s"], [5, "5 s"], [10, "10 s"], [20, "20 s"], [30, "30 s"]].map(([a, b]) => [String(a), b]), String(s.settle), (v) => { s.settle = Number(v); lyDirtyBar(); }, "Wait before changing layouts")),
+        field("ly-settle", "Wait before changing layouts", select("ly-settle", [[0, "No wait"], [0.25, "0.25 s"], [0.5, "0.5 s"], [0.75, "0.75 s"], [1, "1 s"], [2, "2 s"], [3, "3 s"], [5, "5 s"], [10, "10 s"]].map(([a, b]) => [String(a), b]), String(s.settle), (v) => { s.settle = Number(v); lyDirtyBar(); }, "Wait before changing layouts")),
         el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")),
-      el("p", { class: "hint" }, "The conditions must point at another layout for that long before it changes, and nothing changes while a device they read is unavailable, so a receiver that drops off the network for a moment doesn't flip the layout. Change layout steps are at once."));
+      el("p", { class: "hint" }, "The conditions must point at another layout for that long before it changes (a blink shorter than that changes nothing), and nothing changes while a device they read is unavailable, so a receiver that drops off the network doesn't flip the layout. Layout buttons and Change layout steps are at once."));
     const fold = (open) => () => { for (const r of s.rules) LY_OPEN.set(r.id + ":card", open); renderLY(); };
     const step2 = el("section", { class: "card awstep lystep" }, el("div", { class: "row lystep-head" }, el("h2", {}, el("span", { class: "awnum" }, "2"), " Layouts"),
         s.rules.length > 1 ? el("span", { class: "lyfold" }, el("button", { type: "button", class: "small ghost", id: "ly-expand", on: { click: fold(true) } }, "Expand all"), el("button", { type: "button", class: "small ghost", id: "ly-collapse", on: { click: fold(false) } }, "Collapse all")) : ""),
       ...s.rules.map((r, i) => lyCard(s, r, i)),
       s.rules.length < (LY.view.limits?.rules || 12) ? el("div", { class: "row" }, el("button", { type: "button", class: s.rules.length ? "small" : "primary", id: "ly-add", disabled: !s.stage, on: { click: () => { s.rules.push({ id: "ly_" + Date.now().toString(36), name: "", join: "all", conds: [newCond("device")], from: "", mode: "steps", ends: "back", start: [], stop: [] }); renderLY(); } } }, "+ Add a layout"), !s.stage ? el("span", { class: "hint" }, "Pick the default activity first.") : "") : "");
+    const tos = [["next", "Next layout"], ["prev", "Previous layout"], ["", lyBase(s)], ...s.rules.filter((r) => r.from).map((r) => [r.id, lyLabel(s, r)])];
+    const keys = [["", "no key"], ...["RED", "GREEN", "YELLOW", "BLUE", "STREAM", "MY_RECORDINGS", "MENU", "RECORD", "STOP", "PREV", "NEXT", "PLAY", "CHANNEL_UP", "CHANNEL_DOWN", "VOICE", "MUTE"].map((k) => [k, k.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())])];
+    const step3 = el("section", { class: "card awstep lystep" }, el("h2", {}, el("span", { class: "awnum" }, "3"), " Layout buttons"),
+      el("p", { class: "hint" }, `A key or an on-screen button that changes the layout. They're put on every layout as it's loaded (the key over that layout's own, the on-screen button in a free spot of its page), so they're always there while ${lyBase(s)} is on.`),
+      el("div", { class: "lines" }, ...(s.buttons.length ? s.buttons.map((b, bi) => {
+        const bid = `lyb${LY.at}-${bi}`;
+        return el("div", { class: "line" },
+          select(bid + "-t", tos, b.to, (v) => { b.to = v; lyDirtyBar(); }, "Changes to"),
+          select(bid + "-k", keys, b.key || "", (v) => { b.key = v; renderLY(); }, "Key"),
+          b.key ? select(bid + "-p", [["short_press", "short press"], ["long_press", "long press"], ["double_press", "double press"]], b.press || "long_press", (v) => { b.press = v; lyDirtyBar(); }, "Press") : "",
+          el("label", { class: "check", for: bid + "-s" }, el("input", { type: "checkbox", id: bid + "-s", checked: !!b.screen, on: { change: (e) => { b.screen = e.target.checked; lyDirtyBar(); } } }), " on screen"),
+          el("button", { type: "button", class: "ghost", on: { click: () => { s.buttons.splice(bi, 1); renderLY(); } } }, "Remove"));
+      }) : [el("div", { class: "empty" }, "None yet.")])),
+      s.buttons.length < 8 ? el("div", { class: "row" }, el("button", { type: "button", class: "small", id: "ly-addbtn", disabled: !s.stage, on: { click: () => { s.buttons.push({ to: "next", key: "", press: "long_press", screen: true }); renderLY(); } } }, "+ Add a layout button"),
+        el("span", { class: "hint" }, "Tip: a long press keeps the key's own short press for the layout.")) : "");
     const del = el("div", { class: "row" }, el("button", { type: "button", class: "ghost small danger", on: { click: () => { LY.sets.splice(LY.at, 1); LY.at = Math.max(0, LY.at - 1); renderLY(); } } }, "Remove this Smart Layout"),
       el("span", { class: "hint" }, "When saved, its default activity gets its own screen and buttons back."));
-    parts.push(lyLiveBox(), step1, step2, del);
+    parts.push(lyLiveBox(), step1, step2, step3, del);
   }
   const bar = el("div", { class: "row awsavebar" }, el("button", { type: "button", class: "primary", id: "ly-save", on: { click: lySave } }, "Save Smart Layouts"),
     el("span", { class: "status", id: "ly-dirty" }), el("span", { class: "status" + (LY.msg?.err ? " err" : LY.msg ? " ok" : ""), role: "status", id: "ly-msg" }, LY.msg?.text || ""));
