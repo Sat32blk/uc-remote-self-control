@@ -290,7 +290,10 @@ details.lyrule[open] > summary.lyhead { margin-bottom: 8px; }
 .lyfold { display: flex; gap: 4px; }
 ul.lyhow { margin: 4px 0 0; padding-left: 18px; }
 ul.lyhow li { margin: 3px 0; }
-.lylive { border-left: 4px solid var(--accent, #4a9eff); }
+.lylive { border-left: 4px solid var(--accent, #4a9eff); max-width: 620px; padding: 10px 14px; }
+.lylive h2 { margin: 0 0 4px; font-size: 15px; }
+/* the settings next to a layout's activity, and the default activity's, as big as the conditions' */
+.lyrule > .fields select, .lystep .fields select { font-size: 15px; }
 .lylive.on { border-left-color: var(--ok); }
 .lysteps { margin: 10px 0 0; border-top: 1px solid var(--line, #ddd); padding-top: 8px; }
 .lysteps > summary { cursor: pointer; font-weight: 600; }
@@ -4628,10 +4631,10 @@ const lyStepsOut = (list) => (list || []).map(stepOut);
 const lySeqSteps = (seq) => (seq || []).map((x) => (x?.type === "delay" ? { delay: Number(x.delay) || 0 } : x?.type === "command" && x.command?.entity_id ? { cmd: x.command.cmd_id, entity: x.command.entity_id, ...(x.command.params && Object.keys(x.command.params).length ? { params: x.command.params } : {}) } : null))
   .filter(Boolean).map((a) => stepIn(a, {}));
 const lyAct = (id) => LY.acts.find((a) => a.id === id) || null;
-const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "",
+const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", settle: Number.isFinite(s.settle) ? s.settle : 3,
   rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, ...(r.if === "manual" ? { join: "all", conds: [] } : awCondsIn(r.if)), from: r.from, mode: r.mode === "controls" ? "controls" : "steps", legacy: r.mode === "devices", noStop: !Array.isArray(r.stop), ends: r.ends || "back", start: lySteps(r.start ?? r.enter), stop: lySteps(r.stop) })) }));
 function lyOut() {
-  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, rules: s.rules.map((r) => {
+  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, settle: s.settle, rules: s.rules.map((r) => {
     const conds = r.conds.map(condOut);
     return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends,
       start: r.mode === "steps" ? lyStepsOut(r.start) : [], stop: r.mode === "steps" ? lyStepsOut(r.stop) : [] };
@@ -4698,7 +4701,7 @@ async function lyLoad(fresh = false) {
     if (!LY || CUR_TAB !== "launch" || secOf("launch") !== "layouts" || document.hidden) return;
     const s = await api("GET", "/api/layouts/status").catch(() => null);
     if (!s?.ok) return;
-    const key = (v) => JSON.stringify((v.sets || []).map((x) => [x.current, x.manual, x.status?.conds, x.status?.at, x.status?.error, x.paused, x.status?.stageOn, x.status?.onScreen]));
+    const key = (v) => JSON.stringify((v.sets || []).map((x) => [x.current, x.manual, x.status?.conds, x.status?.at, x.status?.error, x.paused, x.status?.stageOn, x.status?.onScreen, x.status?.hold, x.status?.wait]));
     const before = key(LY.view);
     LY.view = { ...LY.view, sets: s.data.sets };
     if (key(LY.view) !== before) lyLive();
@@ -4727,6 +4730,8 @@ function lyLiveBox() {
   if (!st.stageOn) box.append(el("h2", {}, "Now"), el("p", {}, el("b", {}, lyBase(s)), " is off."));
   else box.append(el("h2", {}, "Now"), el("p", {}, active, " is active", st.onScreen ? "" : " (another activity is on screen: it changes when you open it again)",
     st.ms != null ? el("span", { class: "awno" }, ` · last change took ${(st.ms / 1000).toFixed(1)} s`) : ""));
+  if (st.hold?.length) box.append(el("p", { class: "awnote warn" }, `Holding: ${st.hold.map(devName).join(", ")} ${st.hold.length > 1 ? "are" : "is"} unavailable (a network drop-out?). Nothing changes until ${st.hold.length > 1 ? "they're" : "it's"} back.`));
+  else if (st.wait) box.append(el("p", { class: "awnote" }, `Changing to ${st.wait.to} in ${st.wait.left} s if it stays that way.`));
   if (v.paused) box.append(el("p", { class: "awnote warn" }, `Put back by you: no changes until ${lyBase(s)} is turned off.`));
   if (st.error) box.append(el("p", { class: "status err" }, st.error));
   if (st.history?.length) box.append(el("ul", { class: "lyhist" }, ...st.history.map((h) => el("li", {}, `${new Date(h.at).toLocaleTimeString()} → ${h.to}: ${h.why} (${(h.ms / 1000).toFixed(1)} s)`))));
@@ -4813,12 +4818,13 @@ function renderLY() {
       el("li", {}, el("b", {}, "Start steps"), " run when a layout becomes active (what it adds to the default activity); ", el("b", {}, "stop steps"), " when it stops (back to the default activity)."),
       el("li", {}, "From one layout straight to another, the first one's stop steps leave out the devices the next one uses, and the next one's start steps leave out what the first one already did. A device that's already on is never powered on again."),
       el("li", {}, "The default activity's own start and power-off sequences are used as they are. Turning it off runs its power-off, then the active layout's power-off stop steps for the devices that doesn't cover, and always puts its own layout back."),
+      el("li", {}, "Network drop-outs: nothing changes while a device a condition reads is unavailable, and a change only happens once the conditions have pointed at the new layout for the wait you set (3 s by default)."),
       el("li", {}, "Only one-page activities take part (on several pages any change jumps back to page 1). Layouts only change while the default activity is the one you're using."),
       el("li", {}, "Pick a layout by hand with a ", el("b", {}, "Change layout"), " step (Smart Control, trigger or Smart Launcher). Used right after starting the activity, it waits for it.")));
   const pick = el("div", { class: "row lysets", role: "tablist", "aria-label": "Smart Layouts" },
     ...LY.sets.map((s, i) => el("button", { type: "button", role: "tab", class: "small" + (i === LY.at ? " primary" : ""), "aria-selected": i === LY.at ? "true" : "false", on: { click: () => { LY.at = i; renderLY(); } } },
       lyActName(s.stage) || `Smart Layout ${i + 1}`, lyView(s)?.status?.onScreen ? " ●" : "")),
-    LY.sets.length < (LY.view.limits?.sets || 8) ? el("button", { type: "button", class: "small ghost", id: "ly-new", on: { click: () => { LY.sets.push({ id: "ls_" + Date.now().toString(36), name: "", stage: "", rules: [] }); LY.at = LY.sets.length - 1; renderLY(); } } }, "+ New Smart Layout") : "");
+    LY.sets.length < (LY.view.limits?.sets || 8) ? el("button", { type: "button", class: "small ghost", id: "ly-new", on: { click: () => { LY.sets.push({ id: "ls_" + Date.now().toString(36), name: "", stage: "", settle: 3, rules: [] }); LY.at = LY.sets.length - 1; renderLY(); } } }, "+ New Smart Layout") : "");
   const s = lySet();
   const parts = [intro, pick];
   if (!s) parts.push(el("p", { class: "empty" }, "No Smart Layouts yet. Make one with ", el("b", {}, "+ New Smart Layout"), "."));
@@ -4830,7 +4836,9 @@ function renderLY() {
       (v) => { s.stage = v; s.name = lyActName(v); renderLY(); }, "Default activity");
     const step1 = el("section", { class: "card awstep lystep" }, el("h2", {}, el("span", { class: "awnum" }, "1"), " The default activity"),
       el("div", { class: "fields" }, field("ly-stage", "Activity you open (one page)", stageSel),
-        el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")));
+        field("ly-settle", "Wait before changing layouts", select("ly-settle", [[0, "No wait"], [1, "1 s"], [2, "2 s"], [3, "3 s"], [5, "5 s"], [10, "10 s"], [20, "20 s"], [30, "30 s"]].map(([a, b]) => [String(a), b]), String(s.settle), (v) => { s.settle = Number(v); lyDirtyBar(); }, "Wait before changing layouts")),
+        el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")),
+      el("p", { class: "hint" }, "The conditions must point at another layout for that long before it changes, and nothing changes while a device they read is unavailable, so a receiver that drops off the network for a moment doesn't flip the layout. Change layout steps are at once."));
     const fold = (open) => () => { for (const r of s.rules) LY_OPEN.set(r.id + ":card", open); renderLY(); };
     const step2 = el("section", { class: "card awstep lystep" }, el("div", { class: "row lystep-head" }, el("h2", {}, el("span", { class: "awnum" }, "2"), " Layouts"),
         s.rules.length > 1 ? el("span", { class: "lyfold" }, el("button", { type: "button", class: "small ghost", id: "ly-expand", on: { click: fold(true) } }, "Expand all"), el("button", { type: "button", class: "small ghost", id: "ly-collapse", on: { click: fold(false) } }, "Collapse all")) : ""),

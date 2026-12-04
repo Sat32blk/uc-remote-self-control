@@ -10,7 +10,12 @@
 // activity's start sequence without what the default activity's start sequence already does) and STOP steps
 // (back to the default activity: power off what the layout added, put back what it changed). Between two
 // layouts, A's stop steps leave out the devices B uses, and B's start steps leave out what A already did; a
-// device that's already on isn't powered on again. Turning the activity off runs its own power-off, then the
+// device that's already on isn't powered on again.
+//
+// Network drop-outs: while a device a condition reads is unavailable (or can't be read), nothing changes; and a
+// change only happens once the conditions have pointed at the new layout for `settle` seconds (default 3), so a
+// receiver that blinks off the network for a moment doesn't flip the layout and back. Change layout steps are
+// at once. Turning the activity off runs its own power-off, then the
 // active layout's power-off stop steps for devices that power-off doesn't cover, and always puts the default
 // layout back.
 //
@@ -20,7 +25,7 @@
 // pages any page change jumps back to page 1, so only one-page activities take part.
 //
 // Config (layouts.json): { sets: [ SET ] }
-// SET: { id: "ls_…", name, stage: <activity id>,
+// SET: { id: "ls_…", name, stage: <activity id>, settle: 3 (seconds a change must hold),
 //   rules: [ { id: "ly_…", name, if: COND | "manual", from: <activity id>, mode: "steps"|"controls", ends: "back"|"stay", start: [steps], stop: [steps] } ],
 //   snap: { name, page_id, grid, items, background, buttons, on, off, entities, at },   the default layout
 //   current: "" | <rule id>,  swapping: null | "" | <rule id> (a swap that didn't finish) }
@@ -33,6 +38,7 @@ import { readJson, writeText } from "./safefile.js";
 
 export const LY_LIMITS = { sets: 8, rules: 12, steps: 30, name: 40 };
 export const LY_MIN_SWAP_MS = Number(process.env.UC_SELF_LY_SWAP_MS ?? 1500);
+export const LY_SETTLE = 3; // seconds the conditions must point at a new layout before it changes
 const SET_RE = /^ls_[a-z0-9_]{1,40}$/;
 const ID_RE = /^ly_[a-z0-9_]{1,40}$/;
 const PRESSES = ["short_press", "long_press", "double_press"];
@@ -95,7 +101,9 @@ export function validateLayouts(body, ctx = {}) {
         start: steps ? vSteps(r?.start ?? r?.enter, `${at}, start steps`, errors, ctx.vActions) : [],
         stop: steps ? vSteps(r?.stop, `${at}, stop steps`, errors, ctx.vActions) : [] };
     });
-    return { id, name: sname, stage, rules };
+    const settle = s?.settle === undefined ? LY_SETTLE : Number(s.settle);
+    if (!Number.isFinite(settle) || settle < 0 || settle > 60) errors.push(`${sat}: wait before changing must be 0 to 60 seconds`);
+    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, rules };
   });
   return { errors, cfg: { sets } };
 }
@@ -156,6 +164,7 @@ export class LayoutSet {
     this.lastSwap = 0;
     this.failed = null;
     this.retry = null;
+    this.pending = null; // { target, since }: the conditions point at another layout; it changes once that has held for settle s
   }
   get id() { return this.cfg.id; }
   get stage() { return this.cfg.stage; }
@@ -163,6 +172,21 @@ export class LayoutSet {
   rule(id) { return this.cfg.rules.find((r) => r.id === id) || null; }
   toJSON() { return { ...this.cfg, snap: this.snap, current: this.current, swapping: this.swapping }; }
   save() { this.o.save(); }
+
+  /** The devices the conditions read that are unavailable or can't be read now (names for the builder). */
+  async unavailable(core) {
+    const ids = new Set();
+    const walk = (c) => { if (!c || typeof c !== "object") return; if (c.entity) ids.add(c.entity); for (const k of ["all", "any"]) (c[k] || []).forEach(walk); if (c.not) walk(c.not); };
+    for (const r of this.cfg.rules) walk(r.if);
+    const out = [];
+    for (const id of ids) {
+      try {
+        const e = await core.get(`/entities/${enc(id)}`);
+        if (String(e?.attributes?.state || "").toUpperCase() === "UNAVAILABLE") out.push(nameOf(e?.name) || id);
+      } catch { out.push(id); }
+    }
+    return out;
+  }
 
   watched(out) {
     const walk = (c) => { if (!c || typeof c !== "object") return; if (c.entity) out.add(c.entity); if (c.activity_on) out.add(c.activity_on); for (const k of ["all", "any"]) (c[k] || []).forEach(walk); if (c.not) walk(c.not); };
@@ -208,13 +232,30 @@ export class LayoutSet {
     if (!seen && this.swapping === null) return;
     if (this.paused || !this.cfg.rules.length && this.swapping === null && this.current === "") return;
     const cur = this.rule(this.current);
+    // a device a condition reads is unavailable (a network drop-out): keep what's shown until it's back
+    const lost = await this.unavailable(core);
+    this.status.hold = lost.length ? lost : null;
+    if (lost.length && this.swapping === null) { this.pending = null; this.status.wait = null; return; }
     let target = win ? win.id : cur?.ends === "stay" ? cur.id : "";
     if (this.manual) {
       if (this.manual.win === (win?.id ?? "")) target = this.manual.target; // picked by hand: holds until the conditions change
       else this.manual = null;
     }
-    if (target === this.current && this.swapping === null) return;
+    if (target === this.current && this.swapping === null) { this.pending = null; this.status.wait = null; return; }
     const t = now();
+    // the conditions must point at the new layout for a moment first (not for a pick, or to finish a cut-off swap)
+    const settle = (this.cfg.settle ?? LY_SETTLE) * 1000;
+    if (!this.manual && this.swapping === null && settle > 0) {
+      if (this.pending?.target !== target) this.pending = { target, since: t };
+      const left = settle - (t - this.pending.since);
+      if (left > 0) {
+        this.status.wait = { to: this.label(target), left: Math.ceil(left / 1000) };
+        if (!this.retry) this.retry = setTimeout(() => { this.retry = null; this.o.again(); }, left + 20);
+        return;
+      }
+    }
+    this.pending = null;
+    this.status.wait = null;
     if (this.failed?.target === target && t - this.failed.at < 10000) return; // don't hammer the remote after an error
     if (t - this.lastSwap < LY_MIN_SWAP_MS) {
       if (!this.retry) this.retry = setTimeout(() => { this.retry = null; this.o.again(); }, LY_MIN_SWAP_MS - (t - this.lastSwap) + 20);
@@ -230,8 +271,11 @@ export class LayoutSet {
     const pages = (await core.get(`/activities/${enc(this.stage)}/ui/pages`)) || [];
     if (pages.length !== 1) throw new Error(`the default activity has ${pages.length} pages; Smart Layouts need a one-page activity`);
     const p = pages[0], o = a?.options || {};
+    // (a name still showing a layout, "Watch TV - Roku", is read as "Watch TV")
+    let name = nameOf(a?.name);
+    for (const r of this.cfg.rules) if (r.name && name.endsWith(` - ${r.name}`)) { name = name.slice(0, -(r.name.length + 3)); break; }
     this.snap = {
-      name: nameOf(a?.name), page_id: p.page_id, grid: p.grid || { width: 4, height: 6 }, items: p.items || [], background: p.background || null,
+      name, page_id: p.page_id, grid: p.grid || { width: 4, height: 6 }, items: p.items || [], background: p.background || null,
       buttons: o.button_mapping || [], on: o.sequences?.on || [],
       // (dev15 could put your own power-off on the activity: its own one is what was saved before)
       off: this.cfg.power === "custom" && this.snap?.off ? this.snap.off : o.sequences?.off || [],
@@ -448,7 +492,7 @@ export class SmartLayouts {
     try { d = readJson(this.file); } catch { return; } // first start
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
-    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, ...(s.power === "custom" ? { power: "custom" } : {}),
+    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, ...(s.power === "custom" ? { power: "custom" } : {}),
       rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {

@@ -78,14 +78,16 @@ const sz = suggestSteps(seqOf("uc.main.living").on, seqOf("uc.main.zidoo").on, s
 const ROKU = { id: "ly_roku", name: "Roku", if: { entity: "avr", attr: "source", is: "Roku" }, from: "uc.main.roku", mode: "steps", ...sr };
 const ZIDOO = { id: "ly_zidoo", name: "Zidoo", if: { entity: "avr", attr: "source", is: "Zidoo" }, from: "uc.main.zidoo", mode: "steps", ...sz };
 ok(show(dropSteps([{ delay: 1 }, { cmd: "a", entity: "x" }, { delay: 2 }, { cmd: "b", entity: "y" }, { delay: 3 }], (x) => x.entity === "x")) === "y b, wait", "a wait right after a left-out step (and at the start) is left out too");
-const one = (rules, extra = {}) => validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules, ...extra }] });
+const one = (rules, extra = {}) => VL({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules, ...extra }] });
 
 // ---- validation ----
+// (these checks change layouts at once; the settle time and drop-out hold have their own checks below)
+function VL(b) { return validateLayouts({ ...b, sets: b.sets.map((x) => ({ settle: 0, ...x })) }); }
 let v = one([ROKU, ZIDOO]);
 ok(!v.errors.length && v.cfg.sets[0].rules[0].start.length === 3 && v.cfg.sets[0].rules[0].stop.length === 2, "a good setup passes: " + v.errors.join("; "));
 ok(one([{ ...ROKU, start: undefined, enter: [{ delay: 1 }] }]).cfg.sets[0].rules[0].start.length === 1, "the earlier builds' switching steps are read as start steps");
 ok(one([{ ...ROKU, mode: "controls" }]).cfg.sets[0].rules[0].start.length === 0, "only the screen and buttons: no steps");
-const bad = validateLayouts({ sets: [{ id: "ls_a", stage: "", rules: [{ id: "x", name: "", from: "" }, { id: "ly_a", name: "a", if: true, from: "" }] }] });
+const bad = VL({ sets: [{ id: "ls_a", stage: "", rules: [{ id: "x", name: "", from: "" }, { id: "ly_a", name: "a", if: true, from: "" }] }] });
 ok(bad.errors.length >= 4, "a bad setup is refused: " + bad.errors.join("; "));
 ok(one([{ id: "ly_a", name: "a", if: true, from: "uc.main.living" }]).errors.some((e) => /isn't a Smart Layout's default/.test(e)), "a layout can't borrow the default activity itself");
 { const ve = []; vActions([{ layout: "ls_tv", to: "next" }, { layout: "ls_tv", to: "" }, { layout: "ls_tv", to: "ly_roku" }, { layout: "ls_tv", to: "auto" }], "s", ve, { resolvable: () => true, selfKnown: () => true }); ok(!ve.length, "the Change layout step is accepted: " + ve.join("; ")); }
@@ -165,16 +167,16 @@ ok(S().current === "ly_zidoo" && S().waitOn === 0, "the activity is on: Watch TV
 
 // ---- dev15 had put its own power-off on the activity: its own one comes back ----
 const f2 = path.join(dir, "old.json");
-fs.writeFileSync(f2, JSON.stringify({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", power: "custom", powerOff: [{ delay: 5 }],
+fs.writeFileSync(f2, JSON.stringify({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, power: "custom", powerOff: [{ delay: 5 }],
   rules: [{ id: "ly_roku", name: "Roku", if: "manual", from: "uc.main.roku", mode: "steps", enter: [{ delay: 1 }] }], snap: { ...S().snap, off: LIVING_OFF }, current: "", swapping: null }] }));
 stage().options.sequences = { on: stage().options.sequences.on, off: [{ type: "delay", delay: 5 }] };
 const ly2 = new SmartLayouts({ ...opts, file: f2 });
 ok(ly2.sets[0].cfg.rules[0].start.length === 1 && ly2.sets[0].cfg.rules[0].stop.length === 0, "an older file is read (switching steps as start steps)");
-r = await ly2.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [{ ...ROKU, if: "manual" }] }] }).cfg);
+r = await ly2.replace(VL({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [{ ...ROKU, if: "manual" }] }] }).cfg);
 ok(!r.errors.length && JSON.stringify(stage().options.sequences.off) === JSON.stringify(LIVING_OFF), "saved again: the activity's own power-off is back: " + r.errors.join());
 
 // ---- a second Smart Layout ----
-r = await ly.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [ROKU] }, { id: "ls_bed", name: "Bedroom", stage: "uc.main.bed", rules: [{ id: "ly_radio", name: "Radio", if: { entity: "avr", attr: "source", is: "Roku" }, from: "uc.main.radio", mode: "controls" }] }] }).cfg);
+r = await ly.replace(VL({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [ROKU] }, { id: "ls_bed", name: "Bedroom", stage: "uc.main.bed", rules: [{ id: "ly_radio", name: "Radio", if: { entity: "avr", attr: "source", is: "Roku" }, from: "uc.main.radio", mode: "controls" }] }] }).cfg);
 await ly.busyP;
 ly.sets.forEach((x) => (x.lastSwap = 0));
 E.avr.source = "Roku";
@@ -191,6 +193,47 @@ const ly3 = new SmartLayouts({ ...opts, file: path.join(dir, "layouts.json") });
 await ly3.refresh();
 ok(ly3.sets[0].swapping === null && ly3.sets[0].current === "ly_roku" && stage().name.en === "Watch TV - Roku", "a swap that didn't finish is finished after a restart (to what the conditions pick)");
 ok(seqEntities(seqOf("uc.main.roku").on).join() === "tv,roku,avr", "the devices a start sequence uses");
+
+// ---- network drop-outs: hold while a condition's device is unavailable; a change must settle first ----
+{
+  await ly3.sets[0].swap("", { devices: false }); // Watch TV back to its own layout first
+  let t = 1_000_000;
+  const now = () => t;
+  E.avr.state = "ON"; E.avr.source = "TV"; stage().state = "ON"; screen = "uc.main.living";
+  const lyN = new SmartLayouts({ ...opts, now, file: path.join(dir, "net.json") });
+  const N = () => lyN.sets[0];
+  const vv = validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [ROKU, ZIDOO] }] });
+  ok(!vv.errors.length && vv.cfg.sets[0].settle === 3, "a change waits 3 s by default");
+  ok(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 99, rules: [] }] }).errors.some((e) => /0 to 60 seconds/.test(e)), "the wait is 0 to 60 seconds");
+  await lyN.replace(vv.cfg); await lyN.busyP;
+  N().lastSwap = 0; await lyN.refresh();
+  ok(N().current === "", "start: Watch TV");
+  E.avr.source = "Roku"; ran.length = 0;
+  await lyN.refresh();
+  ok(N().current === "" && N().status.wait?.to === "Watch TV - Roku" && N().status.wait.left === 3, "the receiver says Roku: Watch TV - Roku in 3 s if it stays that way");
+  t += 1500; await lyN.refresh();
+  ok(N().current === "", "1.5 s later: still waiting");
+  E.avr.source = "TV"; t += 500; await lyN.refresh();
+  ok(N().current === "" && !N().status.wait && !ran.length, "it blinked back to TV before 3 s: nothing changes, no steps run");
+  E.avr.source = "Roku"; await lyN.refresh(); t += 3100; await lyN.refresh();
+  ok(N().current === "ly_roku", "Roku for 3 s: Watch TV - Roku");
+  // the receiver drops off the network
+  E.avr.state = "UNAVAILABLE"; E.avr.source = undefined; ran.length = 0; t += 5000;
+  await lyN.refresh(); t += 10000; await lyN.refresh();
+  ok(N().current === "ly_roku" && !ran.length && N().status.hold?.length === 1, "the receiver is unavailable: Watch TV - Roku stays, no stop steps run");
+  ok(lyN.view().sets[0].status.hold[0] === "avr", "…and the builder is told which device it's waiting for");
+  E.avr.state = "ON"; E.avr.source = "Roku"; t += 1000;
+  await lyN.refresh();
+  ok(N().current === "ly_roku" && !N().status.hold && !ran.length, "it's back, still on Roku: nothing changes");
+  // a pick is at once
+  said = await lyN.pick("ls_tv", "ly_zidoo"); await lyN.busyP;
+  ok(N().current === "ly_zidoo", "a Change layout step doesn't wait");
+  // 0 = at once
+  await lyN.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [ROKU, ZIDOO] }] }).cfg); await lyN.busyP;
+  N().lastSwap = 0; E.avr.source = "TV"; await lyN.refresh();
+  ok(N().current === "", "wait 0: changes at once");
+  clearTimeout(N().retry);
+}
 
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(fails ? 1 : 0);
