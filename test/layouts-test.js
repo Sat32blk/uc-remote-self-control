@@ -1,7 +1,7 @@
 // Smart Layouts: a default activity ("Watch TV") becomes "Watch TV - Roku" (Roku's screen and buttons) when a layout's
 // condition matches or a Change layout step picks it, and back. Start / stop steps run only what differs.
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-import { SmartLayouts, validateLayouts, seqEntities, seqSteps, suggestSteps, dropSteps, layoutButtonId } from "../src/bin/layouts.js";
+import { SmartLayouts, validateLayouts, seqEntities, seqSteps, suggestSteps, dropSteps, layoutVar } from "../src/bin/layouts.js";
 import { vActions } from "../src/bin/smart.js";
 let fails = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 
@@ -236,39 +236,54 @@ ok(seqEntities(seqOf("uc.main.roku").on).join() === "tv,roku,avr", "the devices 
   clearTimeout(N().retry);
 }
 
-// ---- layout buttons: a key and an on-screen button on every layout ----
+// ---- a Memory value picks a layout ----
 {
   E.avr.state = "ON"; E.avr.source = "TV"; stage().state = "ON"; screen = "uc.main.living";
+  const { SmartEngine } = await import("../src/bin/smart.js");
+  const lyV = new SmartLayouts({ ...opts, file: path.join(dir, "var.json") });
+  const V = () => lyV.sets[0];
+  ok(layoutVar("Watch TV") === "watch_tv_layout" && layoutVar("Bedroom (2)") === "bedroom_2_layout", "the Memory value's name comes from the activity: watch_tv_layout");
+  const dupe = validateLayouts({ sets: [{ id: "ls_a", name: "A", stage: "uc.main.living", var: "x_layout", rules: [] }, { id: "ls_b", name: "B", stage: "uc.main.bed", var: "x_layout", rules: [] }, { id: "ls_c", name: "C", stage: "uc.main.radio", var: "bad name", rules: [] }] });
+  ok(dupe.errors.some((e) => /already follows the Memory value x_layout/.test(e)) && dupe.errors.some((e) => /letters, digits/.test(e)), "each Smart Layout its own Memory value, with a plain name: " + dupe.errors.join("; "));
+  const vv = validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, var: "watch_tv_layout", rules: [ROKU, ZIDOO, { id: "ly_radio", name: "Radio", if: "manual", from: "uc.main.radio", mode: "controls" }] }] });
+  ok(!vv.errors.length && vv.cfg.sets[0].var === "watch_tv_layout" && !("buttons" in vv.cfg.sets[0]), "saved with its Memory value (no layout buttons any more): " + vv.errors.join());
+  await lyV.replace(vv.cfg); await lyV.busyP;
+  ok(V().current === "", "start: Watch TV");
+  // a Smart Control's "Set memory value" step, through the smart engine
+  const eng = new SmartEngine({ core: () => core, self: { keys: [], read: () => "", run: async () => {} }, varsFile: path.join(dir, "vars.json"), onVarSet: (n, x) => lyV.varSet(n, x) });
+  eng.load({ buttons: [{ id: "smart_radio", name: "Radio", do: [{ set_var: "watch_tv_layout", to: "Radio" }] }, { id: "smart_z", name: "Z", do: [{ set_var: "watch_tv_layout", to: "Watch TV - Zidoo" }] },
+    { id: "smart_home", name: "Home", do: [{ set_var: "watch_tv_layout", to: "Watch TV" }] }, { id: "smart_auto", name: "Auto", do: [{ set_var: "watch_tv_layout", to: "auto" }] },
+    { id: "smart_bad", name: "Bad", do: [{ set_var: "watch_tv_layout", to: "Netflix" }] }, { id: "smart_other", name: "Other", do: [{ set_var: "night", to: "on" }] }] });
+  let res = await eng.run("smart_radio"); await lyV.busyP;
+  ok(V().current === "ly_radio" && stage().name.en === "Watch TV - Radio" && /Watch TV - Radio/.test(res), "set watch_tv_layout to Radio: Watch TV - Radio is active (a layout without a condition): " + res);
+  V().lastSwap = 0; await lyV.refresh();
+  ok(V().current === "ly_radio", "it stays there while the conditions stay the same");
+  E.avr.source = "Roku"; V().lastSwap = 0; await lyV.refresh();
+  ok(V().current === "ly_roku" && !V().manual, "a condition changes (the receiver to Roku): that takes over");
+  await eng.run("smart_z"); await lyV.busyP;
+  ok(V().current === "ly_zidoo", "set it to \"Watch TV - Zidoo\" (the full name works too): Watch TV - Zidoo, while Roku still matches");
+  await eng.run("smart_home"); await lyV.busyP;
+  ok(V().current === "", "set it to Watch TV: its own layout");
+  await eng.run("smart_auto"); await lyV.busyP;
+  ok(V().current === "ly_roku", "set it to auto: the conditions decide again (Roku)");
+  res = await eng.run("smart_bad");
+  ok(/has no layout "Netflix"/.test(res) && V().current === "ly_roku", "a value that isn't a layout says so and changes nothing: " + res);
+  const before = V().current; await eng.run("smart_other"); await lyV.busyP;
+  ok(V().current === before && eng.vars.night === "on", "other Memory values don't touch the layouts");
+  ok(eng.vars.watch_tv_layout === "Netflix", "the value itself is kept as set (conditions can read it too)");
+  stage().state = "OFF"; await lyV.refresh();
+  res = await eng.run("smart_radio"); await lyV.busyP;
+  ok(/when Watch TV is on/.test(res) && V().manual?.target === "ly_radio", "set while Watch TV is off: picked when it's on: " + res);
+  stage().state = "ON"; E.avr.source = "TV"; V().lastSwap = 0;
+}
+// ---- dev21's layout buttons come off ----
+{
   const P = "self_control.main.";
-  const lyB = new SmartLayouts({ ...opts, file: path.join(dir, "buttons.json") });
-  const B = () => lyB.sets[0];
-  const bad2 = validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", rules: [ROKU], buttons: [{ to: "ly_nope", key: "RED" }, { to: "next" }, { to: "next", key: "RED", press: "long_press" }, { to: "prev", key: "RED", press: "long_press" }] }] });
-  ok(bad2.errors.some((e) => /pick what it changes to/.test(e)) && bad2.errors.some((e) => /a key, on screen, or both/.test(e)) && bad2.errors.some((e) => /already a layout button/.test(e)), "bad layout buttons are refused: " + bad2.errors.join("; "));
-  const vb = validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [ROKU, ZIDOO],
-    buttons: [{ to: "next", key: "red", press: "long_press", screen: true }, { to: "", key: "GREEN", press: "short_press" }] }] });
-  ok(!vb.errors.length && vb.cfg.sets[0].buttons[0].key === "RED", "layout buttons: next on RED (long press) and on screen, Watch TV on GREEN: " + vb.errors.join());
-  ok(layoutButtonId("ls_tv", "next") === "lyb_tv_next" && layoutButtonId("ls_tv", "") === "lyb_tv_home" && layoutButtonId("ls_tv", "ly_roku") === "lyb_tv_roku", "each is a button entity: lyb_tv_next, lyb_tv_home, lyb_tv_roku");
-  r = await lyB.replace(vb.cfg); await lyB.busyP;
-  const red = () => btn("RED").long_press, green = () => btn("GREEN").short_press;
-  const scr = () => stage().pages[0].items.filter((it) => it.command?.entity_id === P + "lyb_tv_next");
-  ok(!r.errors.length && red()?.entity_id === P + "lyb_tv_next" && red().cmd_id === "button.push" && green()?.entity_id === P + "lyb_tv_home", "saved: Watch TV's own layout has them straight away (RED long, GREEN)");
-  ok(scr().length === 1 && scr()[0].text === "Layout ▶" && stage().options.included_entities.some((x) => x.entity_id === P + "lyb_tv_next"), "…and a Layout ▶ button on its page (the entity added to the activity)");
-  ok(!B().snap.items.some((it) => it.command?.entity_id?.includes("lyb_")) && !B().snap.buttons.some((b) => b.long_press?.entity_id?.includes("lyb_")), "they're not part of the saved default layout");
-  ok(B().lastSwap === 0 && !B().status.history.length, "putting them on isn't a change of layout");
-  await lyB.pick("ls_tv", "next"); await lyB.busyP;
-  ok(B().current === "ly_roku" && red()?.entity_id === P + "lyb_tv_next" && green()?.entity_id === P + "lyb_tv_home" && btn("DPAD_MIDDLE").short_press?.cmd_id === "media_player.cursor_enter", "Watch TV - Roku: Roku's keys, with the layout buttons on top");
-  ok(scr().length === 1 && stage().pages[0].grid.width === 6 && stage().pages[0].items.some((it) => it.icon === "custom:r.png"), "…and Layout ▶ in a free spot on Roku's page");
-  stage().pages[0].items.push({ type: "text", text: "NEW" });
-  await lyB.pick("ls_tv", ""); await lyB.busyP;
-  await lyB.pick("ls_tv", "next"); await lyB.busyP;
-  ok(B().snap.items.filter((it) => it.command?.entity_id?.includes("lyb_")).length === 0, "taking the default layout again leaves the layout buttons out");
-  // removed: they come off
-  await lyB.pick("ls_tv", ""); await lyB.busyP;
-  r = await lyB.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [ROKU, ZIDOO] }] }).cfg); await lyB.busyP;
-  ok(!red() && !green() && !scr().length && btn("PLAY").short_press, "layout buttons removed: they come off Watch TV, its own keys stay");
-  r = await lyB.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [ROKU], buttons: [{ to: "ly_roku", key: "RED", press: "short_press" }] }] }).cfg); await lyB.busyP;
-  r = await lyB.replace(validateLayouts({ sets: [] }).cfg); await lyB.busyP;
-  ok(!btn("RED").short_press, "the Smart Layout removed: its layout buttons come off too");
+  stage().options.button_mapping.push({ button: "RED", long_press: { entity_id: P + "lyb_tv_next", cmd_id: "button.push" } });
+  stage().pages[0].items.push({ type: "text", text: "Layout ▶", command: { entity_id: P + "lyb_tv_next", cmd_id: "button.push" } });
+  const lyO = new SmartLayouts({ ...opts, file: path.join(dir, "old21.json") });
+  await lyO.replace(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [ROKU] }] }).cfg); await lyO.busyP;
+  ok(!btn("RED").long_press && !stage().pages[0].items.some((it) => it.command?.entity_id?.includes("lyb_")), "saved again: dev21's layout buttons come off the activity");
 }
 
 console.log(fails ? `${fails} failed` : "all passed");

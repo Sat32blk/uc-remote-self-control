@@ -80,19 +80,9 @@ ok(await pg.$eval("#ly0-0-f", (f) => { const row = f.closest(".fields"); return 
 const fs1 = await pg.$eval("#ly0-0-f", (x) => getComputedStyle(x).fontSize), fs2 = await pg.$eval(".lyrule .branch .line select", (x) => getComputedStyle(x).fontSize);
 ok(fs1 === fs2 && fs1 === await pg.$eval("#ly0-0-e", (x) => getComputedStyle(x).fontSize), `the settings' drop-downs are as big as the conditions' (${fs1} / ${fs2})`);
 ok(!(await pg.$("#ly-settle")), "no wait setting: it's always half a second");
-// layout buttons
-ok(/None yet/.test(await pg.textContent(".lystep:has(h2:has-text('Layout buttons'))")), "Layout buttons: none yet");
-await pg.click("#ly-addbtn");
-ok(await pg.$eval("#lyb0-0-t", (x) => x.value) === "next" && await pg.$eval("#lyb0-0-s", (x) => x.checked) && !(await pg.$("#lyb0-0-p")), "a new one: next layout, on screen, no key yet");
-await pg.selectOption("#lyb0-0-k", "RED");
-ok(await pg.$eval("#lyb0-0-p", (x) => x.value) === "long_press", "with a key: long press by default");
-await pg.click("#ly-addbtn");
-const tosOpts = await pg.$$eval("#lyb0-1-t option", (o) => o.map((x) => x.textContent));
-ok(tosOpts.join("|") === "Next layout|Previous layout|Watch TV", "it can change to next, previous or Watch TV (and each layout once there is one): " + tosOpts.join("|"));
-await pg.selectOption("#lyb0-1-t", "");
-await pg.selectOption("#lyb0-1-k", "GREEN");
-await pg.selectOption("#lyb0-1-p", "short_press");
-await pg.uncheck("#lyb0-1-s");
+// the Memory value that picks a layout
+ok(await pg.$eval("#ly-var", (x) => x.value) === "watch_tv_layout", "the Memory value is named after the activity: watch_tv_layout");
+ok(!(await pg.$("#ly-addbtn")) && !(await pg.isVisible(".lystep:has(h2:has-text('Layout buttons'))")), "no Layout buttons section any more");
 await pg.selectOption("#ly0-0-f", "uc.main.zidoo");
 ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku", "picking Watch Roku names it: Watch TV - Roku (\"Watch\" left off)");
 const SW = ".lyrule details:has(summary:has-text('Start steps'))", ST = ".lyrule details:has(summary:has-text('Stop steps'))";
@@ -121,7 +111,7 @@ await pg.click("#ly-add");
 await pg.selectOption("#ly1-0-f", "uc.main.radio");
 ok(await pg.$$eval(".lysets button[role=tab]", (b) => b.map((x) => x.textContent).join("|")) === "Watch TV|Bedroom", "both Smart Layouts are listed by their activity");
 await pg.click(".lysets button:has-text('Watch TV')");
-ok((await pg.$$eval("#lyb0-0-t option", (o) => o.map((x) => x.textContent))).includes("Watch TV - Roku"), "…and the layouts are there to pick once added (Watch TV - Roku)");
+ok(/sets\s*watch_tv_layout\s*\(Set memory step\) to\s*Watch TV,\s*Roku\s*or\s*Radio, or\s*auto/.test(await pg.textContent("#ly-varhint")), "it says what to set it to: Watch TV, Roku or Radio, or auto: " + await pg.textContent("#ly-varhint"));
 // layouts fold open and shut
 await pg.click("#ly-collapse");
 ok(await pg.$$eval("details.lyrule", (d) => d.every((x) => !x.open)) && !(await pg.isVisible("#ly0-0-f")), "Collapse all: the layouts fold shut, their names still showing");
@@ -142,8 +132,7 @@ ok(saved?.sets.length === 2 && saved.sets[0].name === "Watch TV" && saved.sets[1
 ok(z?.from === "uc.main.zidoo" && z.mode === "steps" && z.start.length === 3 && z.start[0].entity === ROKU && z.start[1].cmd === "media_player.volume_up" && z.stop.length === 2 && z.stop[0].cmd === "media_player.off" && z.stop[1].cmd === "media_player.mute_toggle", "the layout: start (plus one) and stop steps: " + JSON.stringify([z?.start, z?.stop]));
 ok(saved.sets[0].rules[1]?.if === "manual", "the layout without a condition is saved as manual");
 ok(!("settle" in saved.sets[0]) || saved.sets[0].settle === 0.5, "the wait is half a second");
-const lb = saved.sets[0].buttons;
-ok(lb.length === 2 && lb[0].to === "next" && lb[0].key === "RED" && lb[0].press === "long_press" && lb[0].screen && lb[1].to === "" && lb[1].key === "GREEN" && lb[1].press === "short_press" && !lb[1].screen, "layout buttons saved: next on RED (long) and on screen; Watch TV on GREEN (short): " + JSON.stringify(lb));
+ok(saved.sets[0].var === "watch_tv_layout" && saved.sets[1].var === "bedroom_layout" && !("buttons" in saved.sets[0]), "the Memory values are saved (watch_tv_layout, bedroom_layout)");
 ok(await pg.$eval("#ly-live", (x) => x.getBoundingClientRect().width) <= 620, "the Now box is narrower");
 ok(/Watch TV - Roku\s*is active/.test(await pg.textContent("#ly-live")) && await pg.isVisible("#ly-root [data-now]:has-text('active')"), "Now: Watch TV - Roku is active");
 ok(/1\.8 s/.test(await pg.textContent("#ly-live")), "how long the change took");
@@ -167,6 +156,12 @@ await pg.locator(lineSel).last().locator("select").first().selectOption("layout"
 await pg.waitForSelector(lineSel + " select[aria-label='Smart Layout']");
 const tos = await pg.locator(lineSel).last().locator("select[aria-label='Make active'] option").allTextContents();
 ok(tos.includes("next layout") && tos.includes("Watch TV") && tos.includes("Watch TV - Roku") && tos.some((t) => /automatic again/.test(t)), "Change layout step: next, Watch TV, Watch TV - Roku, or automatic again: " + tos.join("|"));
+await pg.locator(lineSel).last().locator("select").first().selectOption("setvar");
+await pg.locator(lineSel).last().locator("input[aria-label='Memory name']").fill("watch_tv_layout");
+await pg.locator(lineSel).last().locator("input[aria-label='Memory name']").dispatchEvent("change");
+await pg.waitForTimeout(200);
+const vals = await pg.locator(lineSel).last().locator("datalist option").evaluateAll((o) => o.map((x) => x.value));
+ok(vals.includes("Roku") && vals.includes("Watch TV") && vals.includes("auto"), "a Set memory step with watch_tv_layout offers the layouts: " + vals.join("|"));
 // the Launchers section is still there
 await pg.click("#secbar .sec:has-text('Launchers')");
 ok(await pg.isVisible("#launch-add") && !(await pg.isVisible("#ly-stage")), "the Launchers section still works");

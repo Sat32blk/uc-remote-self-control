@@ -237,10 +237,12 @@ export class SmartEngine {
    * @param {object} o.self              { keys: string[], read(path), run(key, step) }
    * @param {string} o.varsFile          where variables are persisted
    * @param {(text: string) => void} o.report  last-result reporter
+   * @param {(name: string, value: string) => void} o.onVarSet  a "set memory value" step ran (Smart Layouts follow one)
    * @param {Function} o.log
    */
-  constructor({ core, self, varsFile, report, log }) {
+  constructor({ core, self, varsFile, report, onVarSet, log }) {
     this.core = core;
+    this.onVarSet = onVarSet || (() => {});
     this.self = self;
     this.varsFile = varsFile;
     this.report = report || (() => {});
@@ -388,6 +390,7 @@ export class SmartEngine {
     } else if (a.set_var) {
       this.vars[a.set_var] = String(a.to);
       this.saveVars();
+      try { const said = await this.onVarSet(a.set_var, String(a.to)); if (said) trail.push(said); } catch (e) { trail.push(e.message); }
     } else if (a.run) {
       // another Smart Control; one already running (e.g. the one calling this) is skipped by run()
       trail.push(await this.run(a.run));

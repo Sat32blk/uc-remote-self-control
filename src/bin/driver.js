@@ -28,7 +28,7 @@ import { isReturnItem } from "./returnbtn.js";
 import { spotsOf } from "./stateicons.js";
 import { Displays, validateDisplays } from "./displays.js";
 import { AutoWidgets, validateAutoWidgets, MEDIA_FEATURES } from "./autowidgets.js";
-import { SmartLayouts, validateLayouts, layoutButtonId } from "./layouts.js";
+import { SmartLayouts, validateLayouts } from "./layouts.js";
 import { AndroidApps, AA_FEATURES } from "./androidapps.js";
 import { readJson, writeText, readText, exists as fileExists, remove as removeFile } from "./safefile.js";
 import { pctTo255, toPct, hsToRgb, rgbToHs, settingsTables } from "./settings.js";
@@ -707,7 +707,6 @@ function registerEntities() {
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
   for (const e of webviewEntities) api.addAvailableEntity(e);
-  for (const e of Object.values(layoutButtons)) api.addAvailableEntity(e);
   syncConfiguredEntities();
 }
 
@@ -841,37 +840,6 @@ function buildControlEntities() {
 const AREA_SLIDERS = "Remote Sliders & Menus";
 const extraEntities = {};
 
-// Smart Layouts' layout buttons: one button entity per thing a Smart Layout's keys / on-screen buttons change to
-// (lyb_<set>_<next|prev|home|layout>); the layouts put them on every layout as it's loaded
-const layoutButtons = {};
-function buildLayoutButtons(sets) {
-  for (const k of Object.keys(layoutButtons)) delete layoutButtons[k];
-  for (const set of sets || []) {
-    const base = set.snap?.name || set.name;
-    for (const b of set.buttons || []) {
-      const id = layoutButtonId(set.id, b.to);
-      if (layoutButtons[id]) continue;
-      const what = b.to === "next" ? "next layout" : b.to === "prev" ? "previous layout" : b.to === "" ? base : `${base} - ${(set.rules || []).find((r) => r.id === b.to)?.name || b.to}`;
-      layoutButtons[id] = new uc.Button(id, { en: `${base}: ${what}` }, {
-        area: "Remote Smart Layouts",
-        cmdHandler: async () => {
-          if (!core || !smartLayouts) return uc.StatusCodes.ServiceUnavailable;
-          smartLayouts.pick(set.id, b.to).then((x) => log(`smart layouts: ${x}`)).catch((e) => warn("smart layouts: layout button:", e.message));
-          return uc.StatusCodes.Ok;
-        }
-      });
-    }
-  }
-}
-/** Adds this integration's entities the remote doesn't have yet (they must be there before an activity uses them). */
-async function addOwnEntities(shortIds) {
-  const missing = [];
-  for (const id of shortIds) { try { await core.get(`/entities/${encodeURI(`${OWN_PREFIX}.${id}`)}`); } catch (e) { if (!e.status || e.status === 404) missing.push(id); } }
-  if (!missing.length) return [];
-  try { await core.get(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities?filter=NEW&reload=true&limit=100`); } catch {}
-  await core.post(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities`, missing);
-  return missing;
-}
 
 function publishExtra(id, attrs) {
   // a level picture that shows this slider's own value: update it right away
@@ -1007,6 +975,7 @@ function initSmart() {
     self: selfApi,
     varsFile: path.join(api.getConfigDirPath(), "smart_vars.json"),
     report: reportSmart,
+    onVarSet: (name, value) => smartLayouts?.varSet(name, value),
     log
   });
   const res = smart.load(loadRulesText());
@@ -1739,7 +1708,6 @@ setInterval(() => { if (!standby && core && smart) autoWidgets.refresh(); }, 100
 smartLayouts = new SmartLayouts({ getCore: () => core, test: (c, cache) => smart.test(c, cache), runSteps: (label, steps) => smart.runSteps(label, steps), onScreen, file: path.join(api.getConfigDirPath(), "layouts.json"),
   canBg: () => fwAtLeast(webviewFw, "2.14.0"),
   busy: (act) => (autoWidgets.bases[act] ? "the default activity has Auto Widget spots, which rewrite its page too; remove them or pick another activity" : null), prefix: OWN_PREFIX + ".", log, warn });
-buildLayoutButtons(smartLayouts.sets.map((x) => ({ ...x.cfg, snap: x.snap }))); registerEntities();
 setInterval(() => { if (!standby && core && smart && smartLayouts.enabled) smartLayouts.refresh(); }, 1000);
 remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
@@ -1967,9 +1935,6 @@ const webServer = startWebServer({
       const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
       const v = validateLayouts(body, { vCond: (c, p, e) => vCond(c, p, e, ctx), vActions: (a, p, e) => vActions(a, p, e, ctx) });
       if (v.errors.length) return { ok: false, errors: [...new Set(v.errors)] };
-      // the layout buttons' entities first: on the remote before the activities use them
-      buildLayoutButtons(v.cfg.sets); registerEntities();
-      try { await addOwnEntities(Object.keys(layoutButtons)); } catch (e) { return { ok: false, errors: [`couldn't add the layout buttons to the remote: ${e.message}`] }; }
       const r = await smartLayouts.replace(v.cfg);
       syncCoreEvents();
       if (r.errors.length) return { ok: false, errors: r.errors, notes: r.notes, ...smartLayouts.view() };
