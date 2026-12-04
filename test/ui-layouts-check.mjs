@@ -79,9 +79,7 @@ ok(!(await pg.$("#ly0-0-n")) && /Pick its activity/.test(await pg.textContent("#
 ok(await pg.$eval("#ly0-0-f", (f) => { const row = f.closest(".fields"); return !!row.querySelector("#ly0-0-m") && !!row.querySelector("#ly0-0-e"); }), "When it becomes active and When it stops matching sit next to the activity");
 const fs1 = await pg.$eval("#ly0-0-f", (x) => getComputedStyle(x).fontSize), fs2 = await pg.$eval(".lyrule .branch .line select", (x) => getComputedStyle(x).fontSize);
 ok(fs1 === fs2 && fs1 === await pg.$eval("#ly0-0-e", (x) => getComputedStyle(x).fontSize), `the settings' drop-downs are as big as the conditions' (${fs1} / ${fs2})`);
-ok(await pg.$eval("#ly-settle", (x) => x.value) === "0.5", "wait before changing layouts: half a second by default");
-ok((await pg.$$eval("#ly-settle option", (o) => o.map((x) => x.value))).slice(0, 5).join() === "0,0.25,0.5,0.75,1", "…with choices under a second");
-await pg.selectOption("#ly-settle", "5");
+ok(!(await pg.$("#ly-settle")), "no wait setting: it's always half a second");
 // layout buttons
 ok(/None yet/.test(await pg.textContent(".lystep:has(h2:has-text('Layout buttons'))")), "Layout buttons: none yet");
 await pg.click("#ly-addbtn");
@@ -143,7 +141,7 @@ const z = saved?.sets[0]?.rules[0];
 ok(saved?.sets.length === 2 && saved.sets[0].name === "Watch TV" && saved.sets[1].rules[0].from === "uc.main.radio", "what's sent: two Smart Layouts, named after their activity");
 ok(z?.from === "uc.main.zidoo" && z.mode === "steps" && z.start.length === 3 && z.start[0].entity === ROKU && z.start[1].cmd === "media_player.volume_up" && z.stop.length === 2 && z.stop[0].cmd === "media_player.off" && z.stop[1].cmd === "media_player.mute_toggle", "the layout: start (plus one) and stop steps: " + JSON.stringify([z?.start, z?.stop]));
 ok(saved.sets[0].rules[1]?.if === "manual", "the layout without a condition is saved as manual");
-ok(saved.sets[0].settle === 5 && saved.sets[1].settle === 0.5, "the wait is saved per Smart Layout");
+ok(!("settle" in saved.sets[0]) || saved.sets[0].settle === 0.5, "the wait is half a second");
 const lb = saved.sets[0].buttons;
 ok(lb.length === 2 && lb[0].to === "next" && lb[0].key === "RED" && lb[0].press === "long_press" && lb[0].screen && lb[1].to === "" && lb[1].key === "GREEN" && lb[1].press === "short_press" && !lb[1].screen, "layout buttons saved: next on RED (long) and on screen; Watch TV on GREEN (short): " + JSON.stringify(lb));
 ok(await pg.$eval("#ly-live", (x) => x.getBoundingClientRect().width) <= 620, "the Now box is narrower");
