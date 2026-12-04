@@ -72,12 +72,11 @@ ok(!(await pg.isVisible(".lysteps:has(summary:has-text('default layout'))")) && 
 ok(/its own start and power-off sequences are used as they are/i.test(await pg.textContent("#ly-root")), "…and it says so");
 await pg.click("#ly-add");
 await pg.waitForSelector("#ly0-0-f");
+const order = await pg.$eval(".lyrule", (c) => { const f = c.querySelector("#ly0-0-f"), w = c.querySelector(".branch"); return !!(f.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING); });
+ok(order, "the activity it shows comes first, above the conditions");
+ok(!(await pg.$("#ly0-0-n")) && /Pick its activity/.test(await pg.textContent("#ly0-0-label")), "no name field: the name comes from the activity");
 await pg.selectOption("#ly0-0-f", "uc.main.zidoo");
-ok(await pg.$eval("#ly0-0-n", (i) => i.value) === "Roku", "picking the activity names the layout (\"Watch\" left off)");
-ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku", "the card says what the activity is called when it's active: Watch TV - Roku");
-await pg.fill("#ly0-0-n", "Roku box");
-ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku box", "…and follows the layout's name");
-await pg.fill("#ly0-0-n", "Roku");
+ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku", "picking Watch Roku names it: Watch TV - Roku (\"Watch\" left off)");
 const SW = ".lyrule details:has(summary:has-text('Start steps'))", ST = ".lyrule details:has(summary:has-text('Stop steps'))";
 ok(/Start steps: what Watch TV - Roku adds to Watch TV/.test(await pg.textContent(SW + " summary")), "start steps: what Watch TV - Roku adds to Watch TV");
 ok(await pg.$$eval(SW + " .line", (l) => l.length) === 2, "start steps: only what Watch TV doesn't already do (Roku on, volume up; not the TV or the wait)");

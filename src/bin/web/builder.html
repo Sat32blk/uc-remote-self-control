@@ -277,7 +277,7 @@ body.tour-paused .secbar { position: sticky; top: 8px; z-index: 60; box-shadow: 
 .awbody > * { min-width: 0; }
 .awright { display: flex; flex-direction: column; gap: 6px; }
 .branch.awlive { box-shadow: 0 0 0 2px var(--ok) inset; }
-.lyrule .branch-head input { flex: 1; min-width: 140px; }
+.lyrule .lyname { flex: 1; min-width: 140px; font-size: 15px; }
 .lylive { border-left: 4px solid var(--accent, #4a9eff); }
 .lylive.on { border-left-color: var(--ok); }
 .lysteps { margin: 10px 0 0; border-top: 1px solid var(--line, #ddd); padding-top: 8px; }
@@ -4621,7 +4621,7 @@ const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: 
 function lyOut() {
   return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, rules: s.rules.map((r) => {
     const conds = r.conds.map(condOut);
-    return { id: r.id, name: r.name.trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends,
+    return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends,
       start: r.mode === "steps" ? lyStepsOut(r.start) : [], stop: r.mode === "steps" ? lyStepsOut(r.stop) : [] };
   }) })) };
 }
@@ -4631,7 +4631,9 @@ const lySet = () => LY.sets[LY.at] || null;
 const lyView = (s) => LY.view.sets?.find((x) => x.id === s?.id) || null;
 /** "Watch TV" / "Watch TV - Roku": the default activity's name with a layout active. */
 const lyBase = (s) => { const v = lyView(s); return (v?.stage === s.stage && v?.snap?.name) || lyActName(s.stage) || "the default activity"; };
-const lyLabel = (s, r) => (r ? `${lyBase(s)} - ${r.name.trim() || "…"}` : lyBase(s));
+/** A layout's name: its activity's ("Watch Roku" → "Roku"). */
+const lyLayoutName = (from) => lyActName(from).replace(/^Watch\s+/i, "").trim() || lyActName(from);
+const lyLabel = (s, r) => (r ? `${lyBase(s)} - ${(r.from ? lyLayoutName(r.from) : r.name).trim() || "…"}` : lyBase(s));
 function lyDirtyBar() { const d = $("#ly-dirty"); if (d) d.textContent = lyDirty() ? "Not saved yet." : ""; const b = $("#ly-save"); if (b) b.disabled = !lyDirty(); }
 /**
  * A layout's suggested start and stop steps (the same as the integration's suggestSteps):
@@ -4744,12 +4746,23 @@ function lyCard(s, r, i) {
   const act = lyAct(r.from), an = act?.name || "its activity";
   const card = el("article", { class: "card lyrule", "aria-label": "Layout " + (r.name || i + 1) });
   card.append(el("div", { class: "branch-head" }, el("span", { class: "tag" }, `LAYOUT ${i + 1}`),
-    input(id + "-n", r.name, (v) => { r.name = v; const t = $(`#${id}-label`); if (t) t.textContent = lyLabel(s, r); lyDirtyBar(); }, { label: "Layout name", placeholder: "Roku" }),
+    el("b", { class: "lyname", id: id + "-label" }, r.from ? lyLabel(s, r) : "Pick its activity"),
     lyNow(s, r),
     el("button", { class: "ghost small", type: "button", disabled: i === 0, title: "Checked earlier (wins when two match)", "aria-label": "Move up", on: { click: () => { s.rules.splice(i - 1, 0, s.rules.splice(i, 1)[0]); renderLY(); } } }, "↑"),
     el("button", { class: "ghost small", type: "button", disabled: i === s.rules.length - 1, "aria-label": "Move down", on: { click: () => { s.rules.splice(i + 1, 0, s.rules.splice(i, 1)[0]); renderLY(); } } }, "↓"),
     el("button", { class: "ghost small", type: "button", on: { click: () => { s.rules.splice(i, 1); renderLY(); } } }, "Remove")));
-  card.append(el("p", { class: "hint" }, "When it's active the activity is called ", el("b", { id: id + "-label" }, lyLabel(s, r)), " (at the top of the screen)."));
+  // the activity it shows first: its name is the layout's name ("Watch Roku" → "Watch TV - Roku")
+  card.append(el("div", { class: "fields" },
+    field(id + "-f", "Show the screen and buttons of", select(id + "-f", [["", "Pick a one-page activity…"], ...one.map((a) => [a.id, a.name])], r.from, (v) => {
+      // the steps follow the activity, unless you've changed them
+      const was = lySuggest(s, r.from), now = lySuggest(s, v);
+      if (lySame(r.start, was.start)) r.start = now.start;
+      if (lySame(r.stop, was.stop)) r.stop = now.stop;
+      r.from = v;
+      r.name = lyLayoutName(v);
+      renderLY();
+    }, "Activity to show")),
+    el("p", { class: "hint" }, ...(r.from ? ["When it's active the activity is called ", el("b", {}, lyLabel(s, r)), " (at the top of the screen)."] : ["Its name comes from the activity you pick."]))));
   const b = el("div", { class: "branch" });
   b.append(el("div", { class: "branch-head" }, el("span", { class: "tag" }, "WHEN"),
     r.conds.length > 1 ? select(id + "-j", [["all", "all of these"], ["any", "any of these"]], r.join, (v) => { r.join = v; lyDirtyBar(); }, "Match") : ""),
@@ -4758,15 +4771,6 @@ function lyCard(s, r, i) {
     el("p", { class: "hint" }, "No condition: it's only active when a Change layout step picks it."));
   card.append(b);
   card.append(el("div", { class: "fields" },
-    field(id + "-f", "show the screen and buttons of", select(id + "-f", [["", "Pick a one-page activity…"], ...one.map((a) => [a.id, a.name])], r.from, (v) => {
-      // the steps follow the activity, unless you've changed them
-      const was = lySuggest(s, r.from), now = lySuggest(s, v);
-      if (lySame(r.start, was.start)) r.start = now.start;
-      if (lySame(r.stop, was.stop)) r.stop = now.stop;
-      r.from = v;
-      if (!r.name.trim()) r.name = lyActName(v).replace(/^Watch\s+/i, "");
-      renderLY();
-    }, "Activity to borrow")),
     field(id + "-m", "When it becomes active", select(id + "-m", [["steps", "Screen, buttons and steps"], ["controls", "Only screen and buttons"]], r.mode, (v) => { r.mode = v; renderLY(); }, "When it becomes active")),
     field(id + "-e", "When it stops matching", select(id + "-e", [["back", `back to ${lyBase(s)}`], ["stay", "keep it until another layout matches"]], r.ends, (v) => { r.ends = v; lyDirtyBar(); }, "When it stops matching"))));
   if (r.mode === "steps") {
@@ -4828,7 +4832,7 @@ async function lySave() {
   out.sets.forEach((s, i) => {
     const sn = lyActName(s.stage) || `Smart Layout ${i + 1}`;
     if (!s.stage) miss.push(`"${sn}": pick the default activity.`);
-    s.rules.forEach((r, ri) => { if (!r.name) miss.push(`"${sn}" › layout ${ri + 1}: give it a name.`); if (!r.from) miss.push(`"${sn}" › "${r.name || ri + 1}": pick its activity.`); });
+    s.rules.forEach((r, ri) => { if (!r.from) miss.push(`"${sn}" › layout ${ri + 1}: pick the activity it shows.`); });
   });
   if (miss.length) { LY.msg = { err: true, text: "Not saved:", list: miss }; renderLY(); return; }
   $("#ly-save").disabled = true; $("#ly-msg").className = "status"; $("#ly-msg").textContent = "Saving… (reads the activities and adds their devices to the default activities)";
