@@ -707,7 +707,6 @@ function registerEntities() {
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
   for (const e of webviewEntities) api.addAvailableEntity(e);
-  for (const e of Object.values(layoutEntities)) api.addAvailableEntity(e);
   syncConfiguredEntities();
 }
 
@@ -840,30 +839,6 @@ function buildControlEntities() {
 
 const AREA_SLIDERS = "Remote Sliders & Menus";
 const extraEntities = {};
-
-// Smart Layouts on the remote: one select per Smart Layout, named after its default activity, with a choice
-// per layout ("Watch TV", "Watch TV - Roku", …): it shows which is active, and picking one starts it
-const layoutEntities = {};
-function buildLayoutEntities() {
-  for (const k of Object.keys(layoutEntities)) delete layoutEntities[k];
-  for (const set of smartLayouts?.sets || []) {
-    const id = SmartLayouts.entityId(set.id);
-    layoutEntities[id] = new uc.Select(id, { en: smartLayouts.entityName(set) }, {
-      area: "Remote Smart Layouts",
-      attributes: smartLayouts.entityAttrs(set),
-      cmdHandler: traced(id, async (entity, rawCmd, params) => {
-        if (!core) return uc.StatusCodes.ServiceUnavailable;
-        try { log(`smart layouts: ${await smartLayouts.entityCommand(set.id, plainCmd(rawCmd), params || {})}`); return uc.StatusCodes.Ok; }
-        catch (e) { warn(`smart layouts: ${id} ${rawCmd}:`, e.message); return uc.StatusCodes.BadRequest; }
-      })
-    });
-  }
-}
-function publishLayout(id, attrs) {
-  const e = layoutEntities[id];
-  if (!e) return;
-  if (!api.updateEntityAttributes(id, attrs)) Object.assign(e.attributes, attrs);
-}
 
 function publishExtra(id, attrs) {
   // a level picture that shows this slider's own value: update it right away
@@ -1730,9 +1705,7 @@ buildAutoWidgetEntities();
 setInterval(() => { if (!standby && core && smart) autoWidgets.refresh(); }, 1000);
 smartLayouts = new SmartLayouts({ getCore: () => core, test: (c, cache) => smart.test(c, cache), runSteps: (label, steps) => smart.runSteps(label, steps), onScreen, file: path.join(api.getConfigDirPath(), "layouts.json"),
   canBg: () => fwAtLeast(webviewFw, "2.14.0"),
-  publish: publishLayout,
   busy: (act) => (autoWidgets.bases[act] ? "the default activity has Auto Widget spots, which rewrite its page too; remove them or pick another activity" : null), log, warn });
-buildLayoutEntities(); registerEntities();
 setInterval(() => { if (!standby && core && smart && smartLayouts.enabled) smartLayouts.refresh(); }, 1000);
 remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
@@ -1961,7 +1934,6 @@ const webServer = startWebServer({
       const v = validateLayouts(body, { vCond: (c, p, e) => vCond(c, p, e, ctx), vActions: (a, p, e) => vActions(a, p, e, ctx) });
       if (v.errors.length) return { ok: false, errors: [...new Set(v.errors)] };
       const r = await smartLayouts.replace(v.cfg);
-      buildLayoutEntities(); registerEntities(); smartLayouts.published.clear(); smartLayouts.publish();
       syncCoreEvents();
       if (r.errors.length) return { ok: false, errors: r.errors, notes: r.notes, ...smartLayouts.view() };
       log(`smart layouts saved: ${v.cfg.sets.length} Smart Layout(s), ${v.cfg.sets.reduce((n, x) => n + x.rules.length, 0)} layout(s)`);

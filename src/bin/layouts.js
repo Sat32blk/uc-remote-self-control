@@ -1,13 +1,18 @@
 // Smart Layouts: one activity stays on screen and becomes another. The remote only switches its screen to
 // an activity when you press a button that starts it, so macros and triggers can't bring another activity
 // up. Instead you pick a DEFAULT activity (one page) and layouts; while that activity is the one on screen
-// and a layout's condition matches (or you pick it), the layout's activity's page (grid, icons, widgets,
-// background) and physical buttons are copied into the default activity, its name becomes
+// and a layout's condition matches (or a Change layout step picks it), the layout's activity's page (grid,
+// icons, widgets, background) and physical buttons are copied into the default activity, its name becomes
 // "<activity> - <layout>" (e.g. "Watch TV - Roku": Watch TV with the Roku layout active), and the layout's
-// switching steps run. When no layout matches, the default layout comes back and the default activity's own
-// start sequence runs again (to put its devices back as it sets them). The default activity's own start and
-// power-off sequences are never changed: turning it off turns off what its power-off says and always puts
-// the default layout back. You can have several Smart Layouts, each with its own default activity.
+// start steps run. The default activity's own start and power-off sequences are never changed.
+//
+// Each layout has START steps (what it adds to the default activity: the builder starts them as its
+// activity's start sequence without what the default activity's start sequence already does) and STOP steps
+// (back to the default activity: power off what the layout added, put back what it changed). Between two
+// layouts, A's stop steps leave out the devices B uses, and B's start steps leave out what A already did; a
+// device that's already on isn't powered on again. Turning the activity off runs its own power-off, then the
+// active layout's power-off stop steps for devices that power-off doesn't cover, and always puts the default
+// layout back.
 //
 // Tested on a Remote 3, firmware 2.14 (2026-12-02): a one-page activity's page rewritten while on screen
 // is redrawn in place; buttons remapped while running work at once; devices added to a running activity
@@ -16,18 +21,12 @@
 //
 // Config (layouts.json): { sets: [ SET ] }
 // SET: { id: "ls_…", name, stage: <activity id>,
-//   rules: [ { id: "ly_…", name, if: COND | "manual", from: <activity id>, mode: "steps"|"controls", ends: "back"|"stay", enter: [steps] } ],
+//   rules: [ { id: "ly_…", name, if: COND | "manual", from: <activity id>, mode: "steps"|"controls", ends: "back"|"stay", start: [steps], stop: [steps] } ],
 //   snap: { name, page_id, grid, items, background, buttons, on, off, entities, at },   the default layout
 //   current: "" | <rule id>,  swapping: null | "" | <rule id> (a swap that didn't finish) }
-// if: "manual" = no condition: only shown when picked. Steps are Smart Control steps (run by the smart
-// engine); the builder starts them as a copy of the layout's activity's start sequence. Power-on commands are
-// skipped for devices that are already on, or that the layout being replaced turned on (so nothing is
-// power-cycled: an IR device can't say it's on, and a toggle would turn it off).
-// Each Smart Layout is an entity on the remote (a select named after the default activity), with a choice
-// per layout: "Watch TV", "Watch TV - Roku", … It shows which is active; picking one starts it (and starts
-// the activity if it's off). A "Change layout" step ({ layout: <set id>, to: <rule id> | "" | "next" | "prev"
-// | "auto" }) does the same from Smart Controls and triggers. A pick holds until you pick again, the
-// conditions pick another layout (triggers keep working), or the activity is turned off.
+// if: "manual" = no condition: only active when a Change layout step ({ layout: <set id>, to: <rule id> | ""
+// | "next" | "prev" | "auto" }) picks it. A pick holds until you pick again, the conditions pick another layout
+// (triggers keep working), or the activity is turned off. Steps are Smart Control steps (run by the smart engine).
 import { vCond } from "./smart.js";
 import { takeTouched } from "./core.js";
 import { readJson, writeText } from "./safefile.js";
@@ -91,7 +90,10 @@ export function validateLayouts(body, ctx = {}) {
       else if (stages.has(from)) errors.push(`${at}: pick an activity that isn't a Smart Layout's default activity`);
       const mode = r?.mode === "controls" ? "controls" : "steps";
       const ends = r?.ends === "stay" ? "stay" : "back";
-      return { id: rid, name, if: r?.if, from, mode, ends, enter: mode === "steps" ? vSteps(r?.enter, `${at}, switching to it`, errors, ctx.vActions) : [] };
+      const steps = mode === "steps";
+      return { id: rid, name, if: r?.if, from, mode, ends,
+        start: steps ? vSteps(r?.start ?? r?.enter, `${at}, start steps`, errors, ctx.vActions) : [],
+        stop: steps ? vSteps(r?.stop, `${at}, stop steps`, errors, ctx.vActions) : [] };
     });
     return { id, name: sname, stage, rules };
   });
@@ -103,6 +105,37 @@ export const seqEntities = (seq) => [...new Set((seq || []).filter((s) => s?.typ
 const isPowerOn = (cmd) => /(^|\.)(on|toggle|power_on|power_toggle|turn_on)$/i.test(cmd || "") || /^(POWER|POWER_ON|POWER_TOGGLE|ON)$/i.test(cmd || "");
 /** The devices a list of Smart Control steps powers on. */
 const stepsOn = (steps) => (steps || []).filter((x) => x?.cmd && x.entity && isPowerOn(x.cmd)).map((x) => x.entity);
+const isPowerOff = (cmd) => /(^|\.)(off|power_off|turn_off|standby)$/i.test(cmd || "") || /^(POWER_OFF|OFF|STANDBY)$/i.test(cmd || "");
+const isWait = (x) => x && "delay" in x && Object.keys(x).length === 1;
+/** The same step (device, command and its parameters). */
+export const stepKey = (x) => JSON.stringify([x?.entity ?? null, x?.cmd ?? null, x?.params && Object.keys(x.params).length ? x.params : null]);
+/** Leaves out the device steps `drop` says, and a wait right after a step left out (and waits at the start). */
+export function dropSteps(steps, drop) {
+  const out = [];
+  let skipped = true;
+  for (const x of steps || []) {
+    if (isWait(x)) { if (!skipped) out.push(x); continue; }
+    if (x?.cmd && x.entity && drop(x)) { skipped = true; continue; }
+    skipped = false;
+    out.push(x);
+  }
+  return out;
+}
+/**
+ * A layout's suggested start and stop steps, from its activity's sequences and the default activity's:
+ * start = its start sequence without the steps the default one already does;
+ * stop = its power-off for the devices the default one doesn't use, then the default one's own steps for
+ *        the devices the layout set differently (e.g. the receiver's input back to TV).
+ */
+export function suggestSteps(defOn, layoutOn, layoutOff) {
+  const def = seqSteps(defOn), mine = seqSteps(layoutOn), off = seqSteps(layoutOff);
+  const defKeys = new Set(def.filter((x) => x.cmd).map(stepKey));
+  const defDevices = new Set(def.filter((x) => x.entity).map((x) => x.entity));
+  const start = dropSteps(mine, (x) => defKeys.has(stepKey(x)));
+  const changed = new Set(start.filter((x) => x.entity && defDevices.has(x.entity) && !isPowerOn(x.cmd)).map((x) => x.entity));
+  const stop = [...dropSteps(off, (x) => defDevices.has(x.entity)), ...dropSteps(def, (x) => !changed.has(x.entity) || isPowerOn(x.cmd))];
+  return { start, stop };
+}
 const OFF_STATES = new Set(["OFF", "STANDBY", "UNAVAILABLE", "UNKNOWN", ""]);
 
 /** Does a layout's condition match? ("manual" never does: it's only picked with a button.) */
@@ -117,8 +150,8 @@ export class LayoutSet {
     this.current = typeof saved?.current === "string" ? saved.current : "";
     this.swapping = saved?.swapping ?? null;
     this.paused = false; // "Put the default back" pressed: no swaps until the default activity is turned off
-    this.manual = null; // { target, win }: picked (entity or Change layout step); holds while the conditions pick `win`
-    this.starting = 0; // picked while the activity was off: it's being started (the pick waits for it)
+    this.manual = null; // { target, win }: picked with a Change layout step; holds while the conditions pick `win`
+    this.waitOn = 0; // picked while the activity was off: the pick waits (30 s) for it to be turned on
     this.status = { stageOn: false, onScreen: false, conds: {}, error: null, at: null, ms: null, history: [] };
     this.lastSwap = 0;
     this.failed = null;
@@ -144,7 +177,6 @@ export class LayoutSet {
     let on = false;
     try { on = (await core.get(`/entities/${enc(this.stage)}`))?.attributes?.state === "ON"; } catch (e) { this.status.error = `can't read the default activity: ${e.message}`; return; }
     const seen = on && onScreen() === this.stage;
-    if (on) this.starting = 0;
     this.status.stageOn = on;
     this.status.onScreen = seen;
     const cache = new Map();
@@ -156,12 +188,20 @@ export class LayoutSet {
       if (ok && !win) win = r;
     }
     this.status.conds = conds;
+    if (on) this.waitOn = 0;
     if (!on) {
-      if (this.starting && now() - this.starting < 30000) return; // started from the entity: wait for it
-      this.starting = 0;
+      if (this.waitOn && now() - this.waitOn < 30000) return; // a step picked a layout and is starting the activity
+      this.waitOn = 0;
       this.paused = false;
       this.manual = null;
-      if (this.current !== "" || this.swapping !== null) await this.swap("", { devices: false, why: "the default activity is off" });
+      if (this.current !== "" || this.swapping !== null) {
+        // the activity's own power-off has run: the active layout's power-off stop steps for the devices it doesn't cover
+        const from = this.rule(this.current);
+        const covered = new Set(seqEntities(this.snap?.off));
+        const offs = dropSteps((from?.mode === "steps" && this.swapping === null ? from.stop : []).filter((x) => isWait(x) || (x.cmd && isPowerOff(x.cmd))), (x) => covered.has(x.entity));
+        await this.swap("", { devices: false, why: "the activity is off" });
+        if (offs.length && this.o.runSteps) await this.o.runSteps(`${this.label(from?.id)}: turned off`, offs);
+      }
       return;
     }
     // only while the default activity is the one you're using: another activity on screen leaves it as it is
@@ -295,18 +335,28 @@ export class LayoutSet {
       this.save();
       const ms = now() - t0;
 
-      // 5. the steps (after the screen, so the screen changes as quickly as possible)
+      // 5. the steps (after the screen, so the screen changes as quickly as possible):
+      //    the layout left's stop steps, then the new layout's start steps; between two layouts, without what the
+      //    new one uses (A's stop) and without what A already did (B's start)
       if (devices) {
         const from = this.rule(leaving), to = this.rule(target);
-        // what each layout runs when it's switched to (dev12-14 "automatic": its activity's start sequence first)
-        const stepsOf = (r, srcOn) => (!r ? seqSteps(this.snap?.on) : r.mode === "controls" ? [] : r.mode === "devices" ? [...seqSteps(srcOn), ...r.enter] : r.enter);
-        const before = new Set(stepsOn(stepsOf(from, prev?.on)));
-        // back to the default layout after a layout that ran steps: the default activity's own start sequence again
-        const steps = to ? stepsOf(to, src.on) : from && from.mode !== "controls" ? stepsOf(null) : [];
-        if (steps.length && runSteps) {
-          const sum = await runSteps(`${this.label(target)}: switching to it`, await this.skipOn(core, steps, before));
-          if (/: ERROR /.test(sum || "")) notes.push(sum);
+        const startOf = (r, srcOn) => (!r || r.mode === "controls" ? [] : r.mode === "devices" ? [...seqSteps(srcOn), ...(r.start || [])] : r.start || []);
+        const stopOf = (r) => (!r || r.mode === "controls" ? [] : r.stop || []);
+        const aStart = startOf(from, prev?.on);
+        let stop = stopOf(from), start = startOf(to, src.on);
+        if (from && to) {
+          const used = new Set(start.filter((x) => x.entity).map((x) => x.entity));
+          const done = new Set(aStart.filter((x) => x.cmd).map(stepKey));
+          stop = dropSteps(stop, (x) => used.has(x.entity));
+          start = dropSteps(start, (x) => done.has(stepKey(x)));
         }
+        const run = async (label, steps) => {
+          if (!steps.length || !runSteps) return;
+          const sum = await runSteps(label, steps);
+          if (/: ERROR /.test(sum || "")) notes.push(sum);
+        };
+        await run(`${this.label(leaving)}: stopping`, stop);
+        await run(`${this.label(target)}: starting`, await this.skipOn(core, start, new Set(stepsOn(aStart))));
       }
 
       this.status = { ...this.status, error: notes.length ? notes.join("; ") : null, at: new Date(now()).toISOString(), ms };
@@ -383,10 +433,8 @@ export class SmartLayouts {
    * @param o.canBg      () => boolean   the remote knows page backgrounds (firmware 2.14+)
    * @param o.busy       (activity) => string|null   why an activity can't be a default one (another feature rewrites its page)
    */
-  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, publish = null, now = () => Date.now(), log = () => {}, warn = () => {} }) {
+  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, now = () => Date.now(), log = () => {}, warn = () => {} }) {
     this.file = file;
-    this.publishFn = publish; // (entity id, attributes): the remote entities' current choice
-    this.published = new Map();
     this.busy = busy;
     this.o = { getCore, test, runSteps, onScreen, canBg, now, log, warn, save: () => this.save(), again: () => this.refresh() };
     this.sets = [];
@@ -401,7 +449,7 @@ export class SmartLayouts {
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
     this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, ...(s.power === "custom" ? { power: "custom" } : {}),
-      rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", enter: r.enter || [] })) }, s, this.o));
+      rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {
     try { writeText(this.file, JSON.stringify({ sets: this.sets.map((s) => s.toJSON()) }, null, 2)); }
@@ -422,19 +470,10 @@ export class SmartLayouts {
   activityOff(id) { const s = this.sets.find((x) => x.stage === id); if (s) { s.paused = false; this.refresh(); } }
 
   refresh() {
-    this.busyP = this.busyP.then(async () => { for (const s of this.sets) await s.refresh(); this.publish(); }).catch((e) => this.o.warn("smart layouts:", e.message));
+    this.busyP = this.busyP.then(async () => { for (const s of this.sets) await s.refresh(); }).catch((e) => this.o.warn("smart layouts:", e.message));
     return this.busyP;
   }
-  /** Sends each remote entity's choice when it changed. */
-  publish() {
-    if (!this.publishFn) return;
-    for (const s of this.sets) {
-      const id = SmartLayouts.entityId(s.id), a = this.entityAttrs(s), j = JSON.stringify(a);
-      if (this.published.get(id) === j) continue;
-      this.published.set(id, j);
-      try { this.publishFn(id, a); } catch (e) { this.o.warn("smart layouts: entity", e.message); }
-    }
-  }
+
 
   /**
    * Replaces the setup (already validated). Puts a default activity back to itself if it's no longer a default
@@ -502,53 +541,21 @@ export class SmartLayouts {
     return { errors, notes };
   }
 
-  /** The remote entity of a Smart Layout: a select named after the default activity, a choice per layout. */
-  static entityId(setId) { return "layout_" + setId.replace(/^ls_/, ""); }
-  entityName(s) { return `${s.base()} (Smart Layout)`; }
-  entityOptions(s) { return ["", ...s.cfg.rules.map((r) => r.id)].map((id) => s.label(id)); }
-  entityAttrs(s) {
-    const on = s.status.stageOn;
-    return { state: on ? "ON" : "OFF", options: this.entityOptions(s), current_option: on ? s.label(s.current) : "" };
-  }
-  /** A command from the remote entity (select_option / next / previous / first / last). Starts the activity if it's off. */
-  async entityCommand(setId, cmd, params = {}) {
-    const s = this.set(setId);
-    if (!s) throw new Error(`no Smart Layout ${setId}`);
-    const ids = ["", ...s.cfg.rules.map((r) => r.id)];
-    let to;
-    if (cmd === "select_option") {
-      const i = this.entityOptions(s).findIndex((o) => o.toLowerCase() === String(params.option ?? "").trim().toLowerCase());
-      if (i < 0) throw new Error(`${s.base()} has no layout "${params.option}"`);
-      to = ids[i];
-    } else if (cmd === "select_next") to = "next";
-    else if (cmd === "select_previous") to = "prev";
-    else if (cmd === "select_first") to = "";
-    else if (cmd === "select_last") to = ids.at(-1);
-    else throw new Error(`unknown command ${cmd}`);
-    return this.pick(setId, to, { start: true });
-  }
-
-  /** A "Change layout" step (or the entity, with start: the activity is started if it's off). Returns what it did. */
-  async pick(id, to, { start = false } = {}) {
+  /** A "Change layout" step. Returns what it did. */
+  async pick(id, to) {
     const s = this.set(id);
     if (!s) throw new Error(`no Smart Layout ${id}`);
-    let started = false;
+    let off = false;
     if (to !== "auto") {
       const core = this.o.getCore();
-      const on = core ? (await core.get(`/entities/${enc(s.stage)}`).catch(() => null))?.attributes?.state === "ON" : false;
-      if (!on && !start) throw new Error(`${s.base()}: the activity isn't on`);
-      if (!on) {
-        await core.request("PUT", `/entities/${enc(s.stage)}/command`, { cmd_id: "activity.on" });
-        s.starting = this.o.now();
-        started = true;
-      }
+      off = core ? (await core.get(`/entities/${enc(s.stage)}`).catch(() => null))?.attributes?.state !== "ON" : true;
+      if (off) s.waitOn = this.o.now(); // e.g. a Smart Control that starts the activity, then picks a layout
     }
-    let said = await s.pick(to, this.o.test);
-    if (started) said = `${said}: ${s.base()} started (open it to see it)`;
-    this.publish();
+    const said = await s.pick(to, this.o.test);
     s.lastSwap = 0; // a button press shouldn't wait
     this.refresh();
-    return !started && to !== "auto" && this.o.onScreen() !== s.stage ? said + " (shown when you open it again)" : said;
+    if (off) return `${said} (when ${s.base()} is on)`;
+    return to !== "auto" && this.o.onScreen() !== s.stage ? said + " (shown when you open it again)" : said;
   }
 
   /** "Put the default back" for one Smart Layout. */

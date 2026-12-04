@@ -8,7 +8,7 @@ import { CoreClient } from "../src/bin/core.js";
 import { SmartEngine } from "../src/bin/smart.js";
 import { DeviceStates } from "../src/bin/states.js";
 import { validateLayouts } from "../src/bin/layouts.js";
-import { startMockEditorCore, TV } from "./mock-editor-core.js";
+import { startMockEditorCore, TV, ROKU, AVR } from "./mock-editor-core.js";
 const mock = await startMockEditorCore(0);
 const addr = "127.0.0.1:" + mock.address().port;
 const core = new CoreClient(addr, { apiKey: "k" });
@@ -16,9 +16,9 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-ly-ui-"));
 const smart = new SmartEngine({ core: () => core, self: { keys: [], read: () => "", run: async () => {} }, varsFile: path.join(dataDir, "vars.json"), log: () => {} });
 smart.load({ buttons: [] });
 // the integration's side, as the builder sees it
-const R1 = "rokudrv.main.ROKU1";
-const seq = (...x) => x.map((c) => (typeof c === "number" ? { type: "delay", delay: c } : { type: "command", command: { entity_id: R1, cmd_id: c } }));
-const acts = [{ id: "uc.main.living", name: "Watch TV", pages: 1, on: seq("media_player.on"), off: seq("media_player.off") }, { id: "uc.main.zidoo", name: "Watch Roku", pages: 1, on: seq("media_player.on", 2000, "media_player.home"), off: seq("media_player.off") },
+const seq = (...x) => x.map((c) => (typeof c === "number" ? { type: "delay", delay: c } : { type: "command", command: { entity_id: c[0], cmd_id: c[1] } }));
+const acts = [{ id: "uc.main.living", name: "Watch TV", pages: 1, on: seq([TV, "media_player.on"], [AVR, "media_player.on"], [AVR, "media_player.mute_toggle"]), off: seq([TV, "media_player.off"], [AVR, "media_player.off"]) },
+  { id: "uc.main.zidoo", name: "Watch Roku", pages: 1, on: seq([TV, "media_player.on"], 2000, [ROKU, "media_player.on"], [AVR, "media_player.volume_up"]), off: seq([ROKU, "media_player.off"], [TV, "media_player.off"]) },
   { id: "uc.main.big", name: "Big one", pages: 3 }, { id: "uc.main.bed", name: "Bedroom", pages: 1, on: [], off: [] }, { id: "uc.main.radio", name: "Radio", pages: 1, on: [], off: [] }];
 let saved = null;
 let sets = [];
@@ -78,21 +78,23 @@ ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku", "the card says 
 await pg.fill("#ly0-0-n", "Roku box");
 ok((await pg.textContent("#ly0-0-label")) === "Watch TV - Roku box", "…and follows the layout's name");
 await pg.fill("#ly0-0-n", "Roku");
-const SW = ".lyrule details:has(summary:has-text('Steps when it becomes active'))";
-ok(await pg.$$eval(SW + " .line", (l) => l.length) === 3, "its steps are Roku's start sequence, as steps you can edit (3)");
-ok(!(await pg.isVisible("summary:has-text('switching away')")) && !(await pg.isVisible("summary:has-text('Power off')")) && !(await pg.$("#ly0-0-o")), "no switching-away steps, power-off or turn-off per layout");
+const SW = ".lyrule details:has(summary:has-text('Start steps'))", ST = ".lyrule details:has(summary:has-text('Stop steps'))";
+ok(/Start steps: what Watch TV - Roku adds to Watch TV/.test(await pg.textContent(SW + " summary")), "start steps: what Watch TV - Roku adds to Watch TV");
+ok(await pg.$$eval(SW + " .line", (l) => l.length) === 2, "start steps: only what Watch TV doesn't already do (Roku on, volume up; not the TV or the wait)");
+ok(await pg.$$eval(ST + " .line", (l) => l.length) === 2 && /Stop steps: back to Watch TV/.test(await pg.textContent(ST + " summary")), "stop steps: the Roku off, and the receiver back as Watch TV sets it");
+ok(!(await pg.isVisible("summary:has-text('Power off')")) && !(await pg.$("#ly0-0-o")), "no power-off or turn-off settings per layout");
 await pg.click(SW + " button:has-text('Add step')");
-ok(await pg.$$eval(SW + " .line", (l) => l.length) === 4, "a step can be added");
+ok(await pg.$$eval(SW + " .line", (l) => l.length) === 3, "a step can be added");
 await pg.selectOption("#ly0-0-m", "controls");
 ok(!(await pg.isVisible(SW)), "only the screen and buttons: no steps");
 await pg.selectOption("#ly0-0-m", "steps");
-ok(await pg.$$eval(SW + " .line", (l) => l.length) === 4, "…and back, the steps are still there");
-ok(/“Watch TV \(Smart Layout\)”.*“Watch TV”, “Watch TV - Roku”/.test(await pg.textContent("#ly-root")), "the entity on the remote and its choices are named");
-// a second layout with no condition: only when picked
+ok(await pg.$$eval(SW + " .line", (l) => l.length) === 3, "…and back, the steps are still there");
+ok(!/Smart Layout\)”/.test(await pg.textContent("#ly-root")) && /Change layout/.test(await pg.textContent("#ly-root")), "no remote entity; picking a layout is a Change layout step");
+// a second layout with no condition: only with a Change layout step
 await pg.click("#ly-add");
 await pg.selectOption("#ly0-1-f", "uc.main.radio");
 await pg.locator(".lyrule").nth(1).locator(".branch button:has-text('Remove')").first().click();
-ok(/only when picked/.test(await pg.locator(".lyrule").nth(1).textContent()), "a layout without a condition: only when picked");
+ok(/only with a Change layout step/.test(await pg.locator(".lyrule").nth(1).textContent()), "a layout without a condition: only with a Change layout step");
 // a second Smart Layout
 await pg.click("#ly-new");
 const stage2 = await pg.$$eval("#ly-stage option", (o) => o.map((x) => x.value));
@@ -108,7 +110,7 @@ await pg.waitForSelector("#ly-msg.ok", { timeout: 5000 });
 ok(/Saved\. "Watch TV": 2 devices added/.test(await pg.textContent("#ly-msg")), "saved, with the integration's note");
 const z = saved?.sets[0]?.rules[0];
 ok(saved?.sets.length === 2 && saved.sets[0].name === "Watch TV" && saved.sets[1].rules[0].from === "uc.main.radio", "what's sent: two Smart Layouts, named after their activity");
-ok(z?.from === "uc.main.zidoo" && z.mode === "steps" && z.enter.length === 4 && z.enter[1].delay === 2000 && z.enter[2].cmd === "media_player.home", "the layout: its steps (Roku's start sequence plus one): " + JSON.stringify(z?.enter));
+ok(z?.from === "uc.main.zidoo" && z.mode === "steps" && z.start.length === 3 && z.start[0].entity === ROKU && z.start[1].cmd === "media_player.volume_up" && z.stop.length === 2 && z.stop[0].cmd === "media_player.off" && z.stop[1].cmd === "media_player.mute_toggle", "the layout: start (plus one) and stop steps: " + JSON.stringify([z?.start, z?.stop]));
 ok(saved.sets[0].rules[1]?.if === "manual", "the layout without a condition is saved as manual");
 ok(/Watch TV - Roku\s*is active/.test(await pg.textContent("#ly-live")) && await pg.isVisible("#ly-root [data-now]:has-text('active')"), "Now: Watch TV - Roku is active");
 ok(/1\.8 s/.test(await pg.textContent("#ly-live")), "how long the change took");
