@@ -81,6 +81,8 @@ const fs1 = await pg.$eval("#ly0-0-f", (x) => getComputedStyle(x).fontSize), fs2
 ok(fs1 === fs2 && fs1 === await pg.$eval("#ly0-0-e", (x) => getComputedStyle(x).fontSize), `the settings' drop-downs are as big as the conditions' (${fs1} / ${fs2})`);
 ok(!(await pg.$("#ly-settle")), "no wait setting: it's always half a second");
 // the Memory value that picks a layout
+ok(!(await pg.isVisible("#ly-var")) && await pg.isVisible("summary:has-text('Advanced: jump to a layout')"), "the Memory value is an advanced setting, folded away");
+await pg.click("summary:has-text('Advanced: jump to a layout')");
 ok(await pg.$eval("#ly-var", (x) => x.value) === "watch_tv_layout", "the Memory value is named after the activity: watch_tv_layout");
 ok(!(await pg.$("#ly-addbtn")) && !(await pg.isVisible(".lystep:has(h2:has-text('Layout buttons'))")), "no Layout buttons section any more");
 await pg.selectOption("#ly0-0-f", "uc.main.zidoo");

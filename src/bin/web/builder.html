@@ -4837,7 +4837,7 @@ function renderLY() {
       el("li", {}, "The default activity's own start and power-off sequences are used as they are. Turning it off runs its power-off, then the active layout's power-off stop steps for the devices that doesn't cover, and always puts its own layout back."),
       el("li", {}, "Network drop-outs: nothing changes while a device a condition reads is unavailable, and a change only happens once the conditions have pointed at the new layout for half a second (a blink shorter than that changes nothing). Picks (Memory value, Change layout) are at once."),
       el("li", {}, "Only one-page activities take part (on several pages any change jumps back to page 1). Layouts only change while the default activity is the one you're using."),
-      el("li", {}, "Pick a layout by hand: set the Smart Layout's ", el("b", {}, "Memory value"), " to a layout's name with a Set memory step (on a button, a page, a trigger…), or use a ", el("b", {}, "Change layout"), " step. It stays until the conditions change or it's set again; set while the activity is off, it's used when it comes on.")));
+      el("li", {}, "Advanced, for activities built to be used as layouts: a button can jump to a layout by setting the Smart Layout's Memory value (see Advanced under the default activity). It stays until the conditions change or it's set again.")));
   const pick = el("div", { class: "row lysets", role: "tablist", "aria-label": "Smart Layouts" },
     ...LY.sets.map((s, i) => el("button", { type: "button", role: "tab", class: "small" + (i === LY.at ? " primary" : ""), "aria-selected": i === LY.at ? "true" : "false", on: { click: () => { LY.at = i; renderLY(); } } },
       lyActName(s.stage) || `Smart Layout ${i + 1}`, lyView(s)?.status?.onScreen ? " ●" : "")),
@@ -4853,9 +4853,12 @@ function renderLY() {
       (v) => { if (!s.var || s.var === lyVar(lyActName(s.stage))) s.var = v ? lyVar(lyActName(v)) : ""; s.stage = v; s.name = lyActName(v); renderLY(); }, "Default activity");
     const step1 = el("section", { class: "card awstep lystep" }, el("h2", {}, el("span", { class: "awnum" }, "1"), " The default activity"),
       el("div", { class: "fields" }, field("ly-stage", "Activity you open (one page)", stageSel),
-        field("ly-var", "Memory value that picks a layout", input("ly-var", s.var, (v) => { s.var = v.trim(); lyVarHint(s); lyDirtyBar(); }, { label: "Memory value", cls: "mono", placeholder: "watch_tv_layout" })),
         el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")),
-      el("p", { class: "hint", id: "ly-varhint" }, ...lyVarText(s)));
+      // advanced, folded away: for activities built to be used as layouts (their own buttons jump to another layout)
+      s.stage ? lyDetails(s.id + ":adv", false, "Advanced: jump to a layout with a Memory value",
+        el("p", { class: "hint" }, "For activities designed and built to be used as layouts here: a button on one of them can jump straight to another layout."),
+        el("div", { class: "fields" }, field("ly-var", "Memory value that picks a layout", input("ly-var", s.var, (v) => { s.var = v.trim(); lyVarHint(s); lyDirtyBar(); }, { label: "Memory value", cls: "mono", placeholder: "watch_tv_layout" }))),
+        el("p", { class: "hint", id: "ly-varhint" }, ...lyVarText(s))) : "");
     const fold = (open) => () => { for (const r of s.rules) LY_OPEN.set(r.id + ":card", open); renderLY(); };
     const step2 = el("section", { class: "card awstep lystep" }, el("div", { class: "row lystep-head" }, el("h2", {}, el("span", { class: "awnum" }, "2"), " Layouts"),
         s.rules.length > 1 ? el("span", { class: "lyfold" }, el("button", { type: "button", class: "small ghost", id: "ly-expand", on: { click: fold(true) } }, "Expand all"), el("button", { type: "button", class: "small ghost", id: "ly-collapse", on: { click: fold(false) } }, "Collapse all")) : ""),
