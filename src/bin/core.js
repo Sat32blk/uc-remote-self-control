@@ -1,6 +1,11 @@
 // Minimal client for the remote's own REST Core-API (http://<address>/api).
 // Auth: Bearer API key for normal use, Basic web-configurator:<PIN> only during setup.
 
+/** What a failed connection means for the person: the remote sleeps (Wi-Fi off) after its standby time. */
+export function unreachableText(e) {
+  const m = String(e?.message || e || "");
+  return /timeout|aborted/i.test(m) ? "the remote took too long to answer (busy, or going to sleep)" : "the remote isn't answering: it's probably asleep (pick it up or press a button, then try again)";
+}
 export class CoreError extends Error {
   constructor(message, status, kind) {
     super(message);
@@ -92,7 +97,7 @@ export class CoreClient {
     return undefined;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, opts = {}) {
     if (method !== "GET") { // a command or change to a device: read it fresh next time
       const m = /^\/entities\/([^/?#]+)/.exec(path);
       if (m) { this.#ent.delete(m[1]); this.commandAt = Date.now(); }
@@ -120,7 +125,9 @@ export class CoreClient {
         signal: AbortSignal.timeout(method === "GET" && /[?&]limit=/.test(path) ? Math.max(this.timeoutMs, 20000) : this.timeoutMs)
       });
     } catch (e) {
-      throw new CoreError(`${method} ${path}: ${e.message}`, 0, "unreachable");
+      // a dropped connection (not a timeout) is often a blip: a read is tried once more
+      if (method === "GET" && !/timeout|aborted/i.test(e.message) && !opts.again) { await new Promise((r) => setTimeout(r, 400)); return this.request(method, path, body, { again: true }); }
+      throw new CoreError(`${unreachableText(e)} (${method} ${path})`, 0, "unreachable");
     }
 
     if (act) writes.set(decodeURIComponent(act), Date.now()); // the remote reports the change after answering
@@ -153,7 +160,7 @@ export class CoreClient {
     if (auth) headers.Authorization = auth;
     let res;
     try { res = await fetch(this.base + path, { headers, signal: AbortSignal.timeout(Math.max(this.timeoutMs, 10000)) }); }
-    catch (e) { throw new CoreError(`GET ${path}: ${e.message}`, 0, "unreachable"); }
+    catch (e) { throw new CoreError(`${unreachableText(e)} (GET ${path})`, 0, "unreachable"); }
     const text = await res.text();
     let data; try { data = text ? JSON.parse(text) : undefined; } catch { data = text; }
     if (!res.ok) {
@@ -203,7 +210,7 @@ export class CoreClient {
     try {
       res = await fetch(this.base + path, { headers, signal: AbortSignal.timeout(timeoutMs) });
     } catch (e) {
-      throw new CoreError(`GET ${path}: ${e.message}`, 0, "unreachable");
+      throw new CoreError(`${unreachableText(e)} (GET ${path})`, 0, "unreachable");
     }
     if (!res.ok) throw new CoreError(`GET ${path}: HTTP ${res.status}`, res.status, res.status === 401 ? "unauthorized" : "http");
     const disp = /filename="?([^";]+)"?/.exec(res.headers.get("content-disposition") || "");
