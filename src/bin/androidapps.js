@@ -49,9 +49,58 @@ export const parseComponents = (out) => [...String(out).matchAll(/^\s*([A-Za-z][
 export const parsePackages = (out) => [...String(out).matchAll(/^package:([\w.]+)\s*$/gm)].map((m) => m[1]);
 export const parseFront = (out) => /(?:mResumedActivity|topResumedActivity|ResumedActivity)[^\n]*?\s([A-Za-z][\w.]*)\/[\w.$]+/.exec(String(out))?.[1] || "";
 
+// what's playing: `dumpsys media_session` lists each app's media session with its PlaybackState
+// (state=3 playing, 2 paused, 1 stopped, 6 buffering …) and a metadata line ("description=Title, Artist, Album").
+const PLAY = { 0: "none", 1: "stopped", 2: "paused", 3: "playing", 4: "playing", 5: "playing", 6: "buffering", 7: "error", 8: "buffering", 9: "playing", 10: "playing", 11: "playing" };
+const PLAY_NAMES = { NONE: 0, STOPPED: 1, PAUSED: 2, PLAYING: 3, FAST_FORWARDING: 4, REWINDING: 5, BUFFERING: 6, ERROR: 7, CONNECTING: 8 };
+const nul = (v) => (v == null || /^null$/i.test(String(v).trim()) ? "" : String(v).trim());
+/** The media sessions in `dumpsys media_session`: [{ pkg, active, state ("playing"|"paused"|…), code, position, updated, speed, title, artist, album, volume, max, remote }]. */
+export function parseSessions(out) {
+  const text = String(out || ""), list = [];
+  // each session block starts at its "ownerPid=" line (the line before names the session)
+  const parts = text.split(/\n(?=[^\n]*\bownerPid=)/).slice(1);
+  for (const b of parts) {
+    const pkg = /\bpackage=([\w.]+)/.exec(b)?.[1];
+    if (!pkg) continue;
+    const st = /\bstate=PlaybackState\s*\{([^}]*)\}/.exec(b)?.[1] || "";
+    let code = /\bm?state=(?:[A-Z_]+\s*\()?(\d+)/i.exec(st)?.[1];
+    if (code == null) { const n = /\bm?state=([A-Z_]+)/i.exec(st)?.[1]?.toUpperCase(); code = n in PLAY_NAMES ? PLAY_NAMES[n] : null; }
+    code = code == null ? null : Number(code);
+    const num = (k) => { const m = new RegExp(`\\bm?${k}=(-?[\\d.]+)`, "i").exec(st); return m ? Number(m[1]) : null; };
+    const s = { pkg, active: /\bactive=true\b/.test(b), code, state: code == null ? "" : PLAY[code] || "", position: num("position"), updated: num("updated") ?? num("updateTime"), speed: num("speed") };
+    const md = /\bmetadata:?[^\n]*?\bdescription=([^\n]*)/.exec(b)?.[1];
+    if (md != null) {
+      const f = md.split(/,\s+/).map(nul);
+      if (f.length > 3) { s.album = f.pop(); s.artist = f.pop(); s.title = f.join(", "); } else [s.title = "", s.artist = "", s.album = ""] = f;
+      s.title = s.title || ""; s.artist = s.artist || ""; s.album = s.album || "";
+    }
+    const vol = /\bvolumeType=(\d+),\s*controlType=\d+,\s*max=(\d+),\s*current=(\d+)/.exec(b);
+    if (vol) { s.remote = vol[1] === "2"; s.max = Number(vol[2]); s.volume = Number(vol[3]); }
+    list.push(s);
+  }
+  return list;
+}
+/** The session that says what's playing: a playing one first (the app in front wins a tie), then paused/buffering. */
+export function pickSession(list, front = "") {
+  const rank = (s) => (s.state === "playing" ? 4 : s.state === "buffering" ? 3 : s.state === "paused" ? 2 : 0) + (s.active ? 0.5 : 0) + (s.pkg === front ? 0.25 : 0);
+  return [...list].filter((s) => rank(s) >= 2).sort((a, b) => rank(b) - rank(a))[0] || null;
+}
+/** "Awake" | "Asleep" | "Dreaming" (screen saver) | "Dozing" from `dumpsys power`. */
+export const parseWake = (out) => /\bmWakefulness=(\w+)/.exec(String(out))?.[1] || "";
+/** Music volume: "volume is 7 in range [0..15]" (cmd media_session volume --get) → { volume, max }. */
+export function parseVolume(out) {
+  const m = /volume is (\d+) in range \[(\d+)\.\.(\d+)\]/.exec(String(out));
+  return m ? { volume: Number(m[1]), min: Number(m[2]), max: Number(m[3]) } : null;
+}
+export const parseMuted = (out) => { const m = /STREAM_MUSIC:[\s\S]*?Muted:\s*(true|false)/.exec(String(out)); return m ? m[1] === "true" : null; };
+const SEP = "@@sc@@";
+// one shell call per check: the app in front, the media sessions, power, uptime (to work out the play position), music volume
+const CHECK = ["dumpsys activity activities | grep -E 'ResumedActivity'", "dumpsys media_session", "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime",
+  "cmd media_session volume --stream 3 --get 2>/dev/null || media volume --stream 3 --get 2>/dev/null", "dumpsys audio | grep -A3 -E '^- STREAM_MUSIC:'"].join(`; echo ${SEP}; `);
+
 const KEYS = { cursor_up: 19, cursor_down: 20, cursor_left: 21, cursor_right: 22, cursor_enter: 23, back: 4, home: 3, menu: 82, play_pause: 85, stop: 86, next: 87, previous: 88,
   fast_forward: 90, rewind: 89, volume_up: 24, volume_down: 25, mute_toggle: 164, on: 224, off: 223, toggle: 26, info: 165, settings: 176, context_menu: 82, guide: 172, channel_up: 166, channel_down: 167 };
-export const AA_FEATURES = ["on_off", "select_source", "play_media", "browse_media", "search_media", "media_title", "media_artist", "media_image_url", "media_type",
+export const AA_FEATURES = ["on_off", "select_source", "play_media", "browse_media", "search_media", "media_title", "media_artist", "media_album", "media_image_url", "media_type", "media_position", "media_duration", "volume",
   "dpad", "home", "menu", "play_pause", "stop", "next", "previous", "fast_forward", "rewind", "volume_up_down", "mute_toggle", "info", "settings", "context_menu", "guide", "channel_switcher"];
 
 export class AndroidApps {
@@ -66,6 +115,7 @@ export class AndroidApps {
     this.devices = [];
     this.conn = new Map(); // id -> AdbDevice
     this.front = {}; // id -> package in front
+    this.play = {}; // id -> { wake, session, at, volume, max, muted }
     this.status = {}; // id -> { state, error, model }
     this.later = saveLater(() => this.write());
     this.load();
@@ -179,19 +229,24 @@ export class AndroidApps {
     const d = this.dev(id); if (!d) throw new Error("no such device");
     const code = KEYS[cmd]; if (!code) return false;
     await this.shell(d, `input keyevent ${code}`);
-    if (cmd === "home" || cmd === "back") setTimeout(() => this.refresh(id).catch(() => {}), 700);
+    if (cmd === "home" || cmd === "back" || /^(play_pause|stop|next|previous|fast_forward|rewind|volume_|mute|on|off|toggle)/.test(cmd)) setTimeout(() => this.refresh(id).catch(() => {}), 700);
     return true;
   }
-  /** Which app is in front now (updates the widget). */
+  /** Which app is in front now, what's playing, the screen and the volume (updates the widget and Triggers). */
   async refresh(id) {
     const d = this.dev(id); if (!d) return;
-    const out = await this.shell(d, "dumpsys activity activities | grep -E 'ResumedActivity'", { timeoutMs: 8000 });
-    const pkg = parseFront(out);
+    const out = String(await this.shell(d, CHECK, { timeoutMs: 8000 }));
+    const [act = "", ms = "", pw = "", up = "", vol = "", au = ""] = out.split(SEP);
+    const pkg = parseFront(act);
     if (pkg && pkg !== this.front[id]) {
       this.front[id] = pkg;
       if (d.apps.some((a) => a.pkg === pkg && a.on)) { d.recent = [pkg, ...d.recent.filter((p) => p !== pkg)].slice(0, 12); this.save(); }
-      this.publish(d);
     }
+    const sessions = parseSessions(ms), v = parseVolume(vol), uptime = Number(/^([\d.]+)/.exec(up.trim())?.[1]) || 0;
+    const session = pickSession(sessions, this.front[id]);
+    this.play[id] = { wake: parseWake(pw), session, uptimeMs: uptime ? uptime * 1000 : 0, at: Date.now(), volume: v?.volume ?? (session?.remote ? session.volume : undefined), max: v?.max ?? (session?.remote ? session.max : undefined), muted: parseMuted(au) };
+    const was = this._last?.[id], now = JSON.stringify(this.attrs(d, true));
+    if (was !== now) { (this._last ||= {})[id] = now; this.publish(d); }
   }
   /** Checks the TVs that are on the remote (every pollMs while the remote is awake; driver calls it). */
   async poll() {
@@ -204,15 +259,36 @@ export class AndroidApps {
   closeAll() { for (const c of this.conn.values()) c.close(); this.conn.clear(); }
 
   // ---- what the remote sees ----
-  attrs(d) {
-    const st = this.status[d.id]?.state, pk = this.front[d.id], app = d.apps.find((a) => a.pkg === pk);
-    const name = app?.name || (pk ? appName(pk) : "");
-    return {
-      state: st === "ok" ? "ON" : st === "error" ? "UNAVAILABLE" : "ON",
-      source: name, source_list: this.picked(d).map((a) => a.name),
-      media_title: name || d.name, media_artist: d.name, media_type: "app",
-      media_image_url: app?.pic ? this.picUrl(d.id, app.pkg) : ""
+  /** The entity's attributes. still: leave out the play position (it moves every second; used to tell whether anything changed). */
+  attrs(d, still = false) {
+    const st = this.status[d.id]?.state, pk = this.front[d.id], p = this.play[d.id] || {}, ses = p.session;
+    const app = d.apps.find((a) => a.pkg === (ses?.pkg || pk)), front = d.apps.find((a) => a.pkg === pk);
+    const appNameOf = (pkg, a) => a?.name || (pkg ? appName(pkg) : "");
+    const name = appNameOf(pk, front), playing = appNameOf(ses?.pkg, app);
+    // the state: what's playing first, then the screen (asleep = off, screen saver = standby)
+    let state = st === "error" ? "UNAVAILABLE" : "ON";
+    if (state === "ON") {
+      if (ses?.state === "playing") state = "PLAYING";
+      else if (/^(asleep|dozing)$/i.test(p.wake || "")) state = "OFF"; // asleep: an app left paused doesn't count
+      else if (ses?.state === "buffering") state = "BUFFERING";
+      else if (ses?.state === "paused") state = "PAUSED";
+      else if (/^dreaming$/i.test(p.wake || "")) state = "STANDBY";
+    }
+    const out = {
+      state, source: name, source_list: this.picked(d).map((a) => a.name),
+      media_title: (ses && ses.title) || name || d.name, media_artist: ses ? (ses.artist || playing) : d.name, media_album: ses ? ses.album || "" : "",
+      media_type: ses?.title ? (ses.album || ses.artist ? "music" : "video") : "app",
+      media_image_url: (app || front)?.pic ? this.picUrl(d.id, (app || front).pkg) : ""
     };
+    if (p.max > 0 && typeof p.volume === "number") out.volume = Math.round((p.volume / p.max) * 100);
+    if (typeof p.muted === "boolean") out.muted = p.muted;
+    if (!still) {
+      // where it is: the session's position, moved on by the time since it was written down (while playing)
+      let pos = ses?.position;
+      if (pos != null && pos >= 0 && ses.state === "playing" && ses.updated > 0 && p.uptimeMs > ses.updated) pos += (p.uptimeMs - ses.updated + (Date.now() - p.at)) * (ses.speed || 1);
+      out.media_position = pos != null && pos >= 0 ? Math.round(pos / 1000) : 0;
+    }
+    return out;
   }
   publish(d) { try { this.onChange(this.entityId(d), this.attrs(d)); } catch {} }
   /** A remote command for a device's entity (cmdId without the media_player. prefix). */
@@ -228,6 +304,11 @@ export class AndroidApps {
         const pkg = String(params?.media_id || "").replace(/^app:/, "");
         if (!d.apps.some((a) => a.pkg === pkg)) return 404;
         await this.launch(id, pkg); return 200;
+      }
+      if (cmdId === "volume") {
+        const max = this.play[id]?.max || 15, to = Math.max(0, Math.min(max, Math.round((Number(params?.volume) || 0) * max / 100)));
+        await this.shell(d, `cmd media_session volume --stream 3 --set ${to} 2>/dev/null || media volume --stream 3 --set ${to}`);
+        setTimeout(() => this.refresh(id).catch(() => {}), 500); return 200;
       }
       if (KEYS[cmdId]) { await this.press(id, cmdId); return 200; }
       return 400;
