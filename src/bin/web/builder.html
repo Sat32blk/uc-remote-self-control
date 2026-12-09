@@ -4736,7 +4736,7 @@ function lyLiveBox() {
   if (!v || v.stage !== s.stage) { box.append(el("p", { class: "hint" }, "Not saved yet: pick the default activity, add a layout and save.")); return box; }
   const active = el("b", {}, v.label || lyBase(s));
   if (!st.stageOn) box.append(el("h2", {}, "Now"), el("p", {}, el("b", {}, lyBase(s)), " is off."));
-  else box.append(el("h2", {}, "Now"), el("p", {}, active, " is active", st.onScreen ? "" : " (another activity is on screen: it changes when you open it again)",
+  else box.append(el("h2", {}, "Now"), el("p", {}, active, " is active", st.onScreen ? "" : ` (${st.screen ? lyActName(st.screen) || "another activity" : "another activity"} was opened after it and is still on, so layouts wait: they change when you open ${lyBase(s)} again)`,
     st.ms != null ? el("span", { class: "awno" }, ` · last change took ${(st.ms / 1000).toFixed(1)} s`) : ""));
   if (st.hold?.length) box.append(el("p", { class: "awnote warn" }, `Holding: ${st.hold.map(devName).join(", ")} ${st.hold.length > 1 ? "are" : "is"} unavailable (a network drop-out?). Nothing changes until ${st.hold.length > 1 ? "they're" : "it's"} back.`));
   else if (st.wait) box.append(el("p", { class: "awnote" }, `Changing to ${st.wait.to} in ${st.wait.left} s if it stays that way.`));

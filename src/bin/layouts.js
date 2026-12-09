@@ -213,9 +213,18 @@ export class LayoutSet {
     if (!core || !this.stage) return;
     let on = false;
     try { on = (await core.get(`/entities/${enc(this.stage)}`))?.attributes?.state === "ON"; } catch (e) { this.status.error = `can't read the default activity: ${e.message}`; return; }
-    const seen = on && onScreen() === this.stage;
+    // the activity you're using: the last one opened. If that one has been turned off since (or isn't known,
+    // e.g. right after a restart), the default activity counts as in use while it's on.
+    const shown = onScreen();
+    let seen = on && shown === this.stage;
+    if (on && !seen) {
+      let shownOn = false;
+      if (shown) try { shownOn = (await core.get(`/entities/${enc(shown)}`))?.attributes?.state === "ON"; } catch { shownOn = true; }
+      seen = !shownOn;
+    }
     this.status.stageOn = on;
     this.status.onScreen = seen;
+    this.status.screen = on && !seen ? shown : null;
     const cache = new Map();
     const conds = {};
     let win = null;

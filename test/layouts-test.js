@@ -101,9 +101,13 @@ ok(!("entityAttrs" in ly) && !("entityCommand" in ly), "no remote entity any mor
 
 // ---- only while it's on screen ----
 E.avr.source = "Roku";
-screen = "uc.main.radio"; calls.length = 0;
+screen = "uc.main.radio"; A["uc.main.radio"].state = "ON"; calls.length = 0;
 await ly.refresh();
-ok(S().current === "" && !calls.length, "another activity on screen: left as it is");
+ok(S().current === "" && !calls.length && S().status.screen === "uc.main.radio", "another activity opened after it and still on: left as it is (and says which)");
+A["uc.main.radio"].state = "OFF"; E.avr.source = "TV";
+await ly.refresh();
+ok(S().status.onScreen === true && S().status.screen === null, "that one turned off: the default activity counts as in use again");
+E.avr.source = "Roku"; ran.length = 0; calls.length = 0;
 screen = "uc.main.living";
 
 // ---- Watch TV → Watch TV - Roku ----
