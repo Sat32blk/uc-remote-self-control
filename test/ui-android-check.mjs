@@ -29,7 +29,7 @@ const androidApi = {
   publish: async (b) => { const d = aa.dev(b.id); d.added = true; aa.save(true); const ent = "self_control.main." + aa.entityId(d);
     if (!MOCK.S.entities.some((e) => e.entity_id === ent)) MOCK.S.entities.push({ entity_id: ent, entity_type: "media_player", integration_id: "self_control.main", name: { en: d.name + " apps" }, features: ["select_source", "browse_media"], attributes: { state: "ON", source_list: aa.picked(d).map((a) => a.name) } });
     return { entity: ent, added: true, device: aa.view(d.id) }; },
-  picture: async () => null
+  picture: async () => null, check: (b) => aa.check(b.id)
 };
 startWebServer({ androidApi, port, pagePath: new URL("../src/bin/web/builder.html", import.meta.url).pathname, editorPath: new URL("../src/bin/web/editor.html", import.meta.url).pathname, dataDir,
   getCore: () => core, makePinClient: (pin) => new CoreClient(addr, { pin }), smart: () => null, controls: () => ({}), settings: {}, loadRulesText: () => ({ text: "{}" }), defaultRulesText: () => "{}",
@@ -83,5 +83,8 @@ await pg.waitForFunction(() => /is on the remote with 3 apps/.test(document.quer
 ok(aa.picked(d).map((a) => a.name).join() === "Netflix,Plex,Kodi", "apps added and removed after it's on the remote: " + aa.picked(d).map((a) => a.name).join());
 ok(aa.attrs(d).source_list.join() === "Netflix,Plex,Kodi", "the entity's app list follows");
 await pg.screenshot({ path: SH + "/a4.png", fullPage: true });
+{ const b = pg.locator("button", { hasText: "What the TV reports" }).first();
+  if (await b.count()) { await b.click(); await pg.waitForSelector(".aa-check", { timeout: 8000 }).catch(() => {}); ok(/The remote gets: /.test(await pg.locator(".aa-check").first().textContent().catch(() => "")), "What the TV reports: shows what the remote gets"); }
+  else ok(false, "What the TV reports button shown for a connected TV"); }
 ok(!errs.length, "no page errors " + errs.join("; "));
 await b.close(); tv.server.close(); process.exit(fails ? 1 : 0);

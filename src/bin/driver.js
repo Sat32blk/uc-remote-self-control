@@ -634,6 +634,9 @@ function buildAndroidEntities() {
 function publishAndroid(id, attrs) {
   const e = aaEntities[id];
   if (!e) return;
+  // Triggers and conditions hear it straight away (also while the remote sleeps and sends no events)
+  const full = `${OWN_PREFIX}.${id}`;
+  try { core?.entityEvent(full, attrs); triggers?.event(full, attrs); smartLayouts?.event(full); } catch (err) { warn("android apps:", err.message); }
   if (!api.updateEntityAttributes(id, attrs)) Object.assign(e.attributes, attrs);
 }
 const aaPics = new Map(); // remote picture id -> { type, body, at }
@@ -660,6 +663,7 @@ const androidApi = {
   },
   rename: (b) => { androidApps.rename(b.id, b.name); buildAndroidEntities(); registerEntities(); return androidApps.view(b.id); },
   connect: (b) => androidApps.connect(b.id),
+  check: (b) => androidApps.check(b.id),
   scan: async (b) => {
     let pics = [];
     try {
@@ -1716,7 +1720,8 @@ buildAndroidEntities();
 // each TV's app in front, what's playing (play/pause, title), screen and volume: every 3 s while the remote is
 // awake (one adb shell call per TV; only changes are sent to the remote, so Triggers see play/pause quickly)
 let aaPolling = false;
-setInterval(() => { if (!standby && connected && !aaPolling) { aaPolling = true; androidApps.poll().catch(() => {}).finally(() => { aaPolling = false; }); } }, 3000);
+// (while the remote sleeps, only if a trigger is switched on: one may wait for the TV to play or pause)
+setInterval(() => { if (connected && !aaPolling && (!standby || triggers?.triggers.some((t) => t.on))) { aaPolling = true; androidApps.poll().catch(() => {}).finally(() => { aaPolling = false; }); } }, 3000);
 deviceStates = new DeviceStates({ getCore: () => core, file: path.join(api.getConfigDirPath(), "states_seen.json"), remote: remoteState, log, warn });
 initSmart();
 // Triggers: "when a device changes, do these steps" (run by the smart engine)

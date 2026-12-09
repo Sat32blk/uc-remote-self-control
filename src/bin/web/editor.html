@@ -3761,6 +3761,7 @@ function aaCard(d) {
     el("span", { class: "row", style: "gap:6px;flex-wrap:wrap" }, el("span", { class: "aa-pill " + cls }, busy || label),
       st !== "ok" ? el("button", { class: "btn small", type: "button", disabled: !!busy || st === "waiting" || st === "connecting", on: { click: () => aaConnect(d.id) } }, st === "error" ? "Try again" : "Connect") : "",
       st === "ok" ? el("button", { class: "btn small", type: "button", disabled: !!busy, on: { click: () => aaDo(d.id, "Scanning…", async () => { const r = await aaApi("/scan", { id: d.id }); aaPut(r.device); AA.open[d.id] = true; aaSay(d.id, `${r.found} apps found.`); }) } }, "Scan again") : "",
+      st === "ok" ? el("button", { class: "btn small", type: "button", disabled: !!busy, title: "Reads what the TV says is playing, its screen and volume, the way the remote gets it", on: { click: () => aaDo(d.id, "Asking the TV…", async () => { AA.check = AA.check || {}; AA.check[d.id] = await aaApi("/check", { id: d.id }); }) } }, "What the TV reports") : "",
       d.apps?.length ? el("button", { class: "btn small", type: "button", on: { click: () => { AA.open[d.id] = !AA.open[d.id]; renderDevices(); } } }, AA.open[d.id] ? "Close" : d.added ? "Change apps" : "Pick apps") : "",
       el("button", { class: "btn small danger", type: "button", disabled: !!busy, on: { click: (e) => {
         const b = e.currentTarget;
@@ -3769,6 +3770,18 @@ function aaCard(d) {
       } } }, "Remove")));
   const kids = [head];
   if (st === "waiting") kids.push(el("ol", { class: "aa-steps" }, el("li", {}, "Look at the TV: ", el("b", {}, "Allow network debugging?")), el("li", {}, "Tick ", el("b", {}, "Always allow from this computer"), ", then press ", el("b", {}, "Allow"), "."), el("li", {}, "This page carries on by itself.")));
+  const ck = AA.check?.[d.id];
+  if (ck) {
+    const a = ck.attrs || {}, ses = ck.sessions || [];
+    kids.push(el("div", { class: "aa-check", style: "margin:8px 0 0" },
+      el("p", {}, "The remote gets: ", el("b", {}, a.state || "?"), a.media_title ? ` · ${a.media_title}` : "", a.media_artist ? ` · ${a.media_artist}` : "", a.volume != null ? ` · volume ${a.volume} %` : "", a.muted ? " · muted" : "",
+        el("span", { class: "hint" }, ` (screen: ${ck.wake || "not read"})`)),
+      el("p", { class: "hint" }, ses.length ? "Apps with a media session: " + ses.map((x) => `${x.pkg.split(".").slice(-2).join(".")} ${x.state || "no state"}${x.pkg === ck.picked ? " ← used" : ""}`).join(", ")
+        : "No app has a media session right now: play something and press the button again. An app that never shows one doesn't tell Android what it's playing."),
+      el("details", {}, el("summary", {}, "What the TV printed (to send if it looks wrong)"),
+        el("pre", { style: "white-space:pre-wrap;max-height:300px;overflow:auto;font-size:12px" }, Object.entries(ck.raw || {}).map(([k, v]) => `--- ${k} ---\n${v || "(nothing)"}`).join("\n\n"))),
+      el("button", { class: "btn small", type: "button", on: { click: () => { delete AA.check[d.id]; renderDevices(); } } }, "Hide")));
+  }
   if (st === "error" && d.status?.error) kids.push(el("p", { class: "warn", style: "margin:8px 0 0" }, d.status.error));
   const picked = (d.apps || []).filter((a) => a.on && !a.gone);
   if (d.added && !AA.open[d.id]) kids.push(el("p", { class: "hint", style: "margin:6px 0 0" }, `On the remote as "${d.name} apps"${onRemote ? "" : " (reload to see it here)"}: ${picked.length} apps · ${picked.slice(0, 6).map((a) => a.name).join(", ")}${picked.length > 6 ? "…" : ""}`));

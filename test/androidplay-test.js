@@ -88,6 +88,8 @@ wake = "Dreaming"; state = 3;
 await aa.refresh(d.id);
 ok(aa.attrs(d).state === "PLAYING", "music playing under the screen saver: playing");
 ok((await aa.command(d.id, "volume", { volume: 100 })) === 200 && tv.state.commands.some((c) => c.includes("--set 15")), "set volume: 100 % = 15 of 15");
+const ck = await aa.check(d.id);
+ok(ck.attrs.state === "PLAYING" && ck.sessions.length === 2 && ck.picked === "com.plexapp.android" && ck.raw["media sessions"].includes("ownerPid") && ck.raw.screen.includes("Dreaming"), "the TV report: what the remote gets, the sessions and what the TV printed");
 aa.closeAll(); tv.server.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `${failed} FAILED` : "ALL PASSED");

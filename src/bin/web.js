@@ -601,7 +601,7 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
       if (!androidApi) return send(res, 404, { error: "Android apps aren't in this build." });
       send(res, 200, androidApi.view());
     },
-    ...Object.fromEntries(["add", "remove", "rename", "connect", "scan", "apps", "launch", "publish"].map((k) => [`POST /api/android/${k}`, async (req, res) => {
+    ...Object.fromEntries(["add", "remove", "rename", "connect", "scan", "apps", "launch", "publish", "check"].map((k) => [`POST /api/android/${k}`, async (req, res) => {
       if (!androidApi) return send(res, 404, { error: "Android apps aren't in this build." });
       const body = await readJson(req);
       try { send(res, 200, (await androidApi[k === "apps" ? "setApps" : k](body)) ?? { ok: true }); }

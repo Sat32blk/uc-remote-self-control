@@ -232,10 +232,19 @@ export class AndroidApps {
     if (cmd === "home" || cmd === "back" || /^(play_pause|stop|next|previous|fast_forward|rewind|volume_|mute|on|off|toggle)/.test(cmd)) setTimeout(() => this.refresh(id).catch(() => {}), 700);
     return true;
   }
+  /** What the TV reports right now, raw and as read (the builder's "What the TV reports" button). */
+  async check(id) {
+    const d = this.dev(id); if (!d) throw new Error("no such device");
+    await this.refresh(id);
+    const raw = this.lastRaw?.[id] || [], names = ["app in front", "media sessions", "screen", "uptime", "volume", "mute"];
+    return { attrs: this.attrs(d), wake: this.play[id]?.wake || "", sessions: parseSessions(raw[1] || ""), picked: this.play[id]?.session?.pkg || "",
+      raw: Object.fromEntries(names.map((n, i) => [n, String(raw[i] || "").trim().slice(0, n === "media sessions" ? 6000 : 600)])) };
+  }
   /** Which app is in front now, what's playing, the screen and the volume (updates the widget and Triggers). */
   async refresh(id) {
     const d = this.dev(id); if (!d) return;
-    const out = String(await this.shell(d, CHECK, { timeoutMs: 8000 }));
+    const out = String(await this.shell(d, CHECK, { timeoutMs: 10000 })).replace(/\r\n/g, "\n");
+    (this.lastRaw ||= {})[id] = out.split(SEP);
     const [act = "", ms = "", pw = "", up = "", vol = "", au = ""] = out.split(SEP);
     const pkg = parseFront(act);
     if (pkg && pkg !== this.front[id]) {
