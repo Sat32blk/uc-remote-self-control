@@ -6028,6 +6028,7 @@ const BACKUP_PARTS = [
   ["pages", "Start pages", (x) => `${(x?.starts || []).length} activity(ies)`],
   ["launchers", "Launchers", (x) => `${(x?.launchers || []).length} launcher(s)`],
   ["triggers", "Triggers", (x) => `${(x?.triggers || []).length} trigger(s)`],
+  ["layouts", "Smart Layouts", (x) => `${(x?.sets || []).length} Smart Layout(s)`],
   ["controls", "Controls", (x) => `${(x?.controls || []).length} control(s)`],
   ["applinks", "App links (Page Editor)", (x) => `${Object.values(x?.links || {}).reduce((n, l) => n + l.length, 0)} app link(s)`]
 ];

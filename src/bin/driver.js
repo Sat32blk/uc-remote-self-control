@@ -1945,6 +1945,8 @@ const webServer = startWebServer({
       return { ...smartLayouts.view(), activities: list };
     },
     status: () => smartLayouts.view(),
+    // your settings only (not the copy of the default activity it keeps): for backups
+    config: () => smartLayouts.sets.map((x) => { const { snap, current, swapping, ...cfg } = x.toJSON(); return cfg; }),
     save: async (body) => {
       const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
       const v = validateLayouts(body, { vCond: (c, p, e) => vCond(c, p, e, ctx), vActions: (a, p, e) => vActions(a, p, e, ctx) });
