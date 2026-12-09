@@ -56,7 +56,7 @@ const PLAY_NAMES = { NONE: 0, STOPPED: 1, PAUSED: 2, PLAYING: 3, FAST_FORWARDING
 const nul = (v) => (v == null || /^null$/i.test(String(v).trim()) ? "" : String(v).trim());
 /** The media sessions in `dumpsys media_session`: [{ pkg, active, state ("playing"|"paused"|…), code, position, updated, speed, title, artist, album, volume, max, remote }]. */
 export function parseSessions(out) {
-  const text = String(out || ""), list = [];
+  const text = "\n" + String(out || ""), list = []; // (a leading line break: the first block may start the output)
   // each session block starts at its "ownerPid=" line (the line before names the session)
   const parts = text.split(/\n(?=[^\n]*\bownerPid=)/).slice(1);
   for (const b of parts) {
@@ -80,10 +80,20 @@ export function parseSessions(out) {
   }
   return list;
 }
-/** The session that says what's playing: a playing one first (the app in front wins a tie), then paused/buffering. */
-export function pickSession(list, front = "") {
-  const rank = (s) => (s.state === "playing" ? 4 : s.state === "buffering" ? 3 : s.state === "paused" ? 2 : 0) + (s.active ? 0.5 : 0) + (s.pkg === front ? 0.25 : 0);
-  return [...list].filter((s) => rank(s) >= 2).sort((a, b) => rank(b) - rank(a))[0] || null;
+/** The app Android sends media keys to ("Media button session is com.x/…"): the one that played last. */
+export const parseMediaButton = (out) => /Media button session is\s+([\w.]+)\//.exec(String(out || ""))?.[1] || "";
+/**
+ * The session that says what's playing. The app in front comes first (playing, paused or buffering).
+ * An app behind it counts only while it's playing and it's the one that played last (music in the
+ * background): an old session another app left "playing" doesn't take over what you're watching.
+ */
+export function pickSession(list, front = "", button = "") {
+  const rank = (s) => (s.state === "playing" ? 4 : s.state === "buffering" ? 3 : s.state === "paused" ? 2 : 0) + (s.active ? 0.5 : 0);
+  const best = (l) => [...l].filter((s) => rank(s) >= 2).sort((a, b) => rank(b) - rank(a))[0] || null;
+  const mine = front && best(list.filter((s) => s.pkg === front));
+  if (mine) return mine;
+  const behind = list.filter((s) => s.pkg !== front && (s.state === "playing" || s.state === "buffering") && (button ? s.pkg === button : s.active));
+  return best(behind);
 }
 /** "Awake" | "Asleep" | "Dreaming" (screen saver) | "Dozing" from `dumpsys power`. */
 export const parseWake = (out) => /\bmWakefulness=(\w+)/.exec(String(out))?.[1] || "";
@@ -96,7 +106,7 @@ export const parseMuted = (out) => { const m = /STREAM_MUSIC:[\s\S]*?Muted:\s*(t
 const SEP = "@@sc@@";
 // the quick check (every second): only the media session lines and the screen; the app in front and the
 // volume come with the full check
-const SESSION_LINES = "dumpsys media_session | grep -E 'ownerPid=|package=|active=|state=PlaybackState|description=|volumeType='";
+const SESSION_LINES = "dumpsys media_session | grep -E 'Media button session|ownerPid=|package=|active=|state=PlaybackState|description=|volumeType='";
 const QUICK = [SESSION_LINES, "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime"].join(`; echo ${SEP}; `);
 // one shell call per check: the app in front, the media sessions, power, uptime (to work out the play position), music volume
 const CHECK = ["dumpsys activity activities | grep -E 'ResumedActivity'", SESSION_LINES, "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime",
@@ -224,6 +234,8 @@ export class AndroidApps {
     const out = a.act ? await this.shell(d, `am start -n ${a.act.includes("/") ? a.act : `${a.pkg}/${a.act}`}`) : "";
     if (!a.act || /Error|does not exist|unable to resolve/i.test(out)) await this.shell(d, `monkey -p ${a.pkg} -c android.intent.category.LEANBACK_LAUNCHER 1`);
     this.front[id] = pkg;
+    (this.eager ||= {})[id] = Date.now(); // you opened it: shown at once
+    if (this.shown?.[id]) this.shown[id] = { ...this.shown[id], front: pkg };
     d.recent = [pkg, ...d.recent.filter((p) => p !== pkg)].slice(0, 12);
     this.save(); this.publish(d);
     return true;
@@ -233,6 +245,7 @@ export class AndroidApps {
     const d = this.dev(id); if (!d) throw new Error("no such device");
     const code = KEYS[cmd]; if (!code) return false;
     await this.shell(d, `input keyevent ${code}`);
+    (this.eager ||= {})[id] = Date.now();
     if (cmd === "home" || cmd === "back" || /^(play_pause|stop|next|previous|fast_forward|rewind|volume_|mute|on|off|toggle)/.test(cmd)) setTimeout(() => this.refresh(id).catch(() => {}), 400);
     return true;
   }
@@ -260,11 +273,18 @@ export class AndroidApps {
       if (d.apps.some((a) => a.pkg === pkg && a.on)) { d.recent = [pkg, ...d.recent.filter((p) => p !== pkg)].slice(0, 12); this.save(); }
     }
     const sessions = parseSessions(ms), uptime = Number(/^([\d.]+)/.exec(up.trim())?.[1]) || 0;
-    const session = pickSession(sessions, this.front[id]);
+    const session = pickSession(sessions, this.front[id], parseMediaButton(ms));
     const v = vol === null ? (prev.max ? { volume: prev.volume, max: prev.max } : null) : parseVolume(vol);
     this.play[id] = { wake: parseWake(pw), session, uptimeMs: uptime ? uptime * 1000 : 0, at: Date.now(), volume: v?.volume ?? (session?.remote ? session.volume : undefined), max: v?.max ?? (session?.remote ? session.max : undefined), muted: au === null ? prev.muted : parseMuted(au) };
-    const was = this._last?.[id], now = JSON.stringify(this.attrs(d, true));
-    if (was !== now) { (this._last ||= {})[id] = now; this.publish(d); }
+    // a change is sent once two checks in a row agree (one odd reading doesn't make it jump), at once
+    // for 3 s after a key press from the remote
+    const snap = { play: this.play[id], front: this.front[id] };
+    const key = JSON.stringify(this.attrs(d, true, snap));
+    (this._last ||= {}); (this._pend ||= {}); (this.shown ||= {});
+    if (key === this._last[id]) { this.shown[id] = snap; this._pend[id] = null; return; }
+    if (this._pend[id] === key || Date.now() - (this.eager?.[id] || 0) < 3000 || this._last[id] === undefined) {
+      this._last[id] = key; this._pend[id] = null; this.shown[id] = snap; this.publish(d);
+    } else this._pend[id] = key;
   }
   /** Checks the TVs that are on the remote (every pollMs while the remote is awake; driver calls it). */
   /** quick: only what's playing and the screen (every second); otherwise everything (every few seconds). */
@@ -279,8 +299,8 @@ export class AndroidApps {
 
   // ---- what the remote sees ----
   /** The entity's attributes. still: leave out the play position (it moves every second; used to tell whether anything changed). */
-  attrs(d, still = false) {
-    const st = this.status[d.id]?.state, pk = this.front[d.id], p = this.play[d.id] || {}, ses = p.session;
+  attrs(d, still = false, snap = this.shown?.[d.id]) {
+    const st = this.status[d.id]?.state, pk = snap ? snap.front : this.front[d.id], p = (snap ? snap.play : this.play[d.id]) || {}, ses = p.session;
     const app = d.apps.find((a) => a.pkg === (ses?.pkg || pk)), front = d.apps.find((a) => a.pkg === pk);
     const appNameOf = (pkg, a) => a?.name || (pkg ? appName(pkg) : "");
     const name = appNameOf(pk, front), playing = appNameOf(ses?.pkg, app);
