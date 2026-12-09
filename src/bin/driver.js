@@ -1717,11 +1717,12 @@ remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(),
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
 remotePages.android = androidApps; // the Keyboard page types into these TVs
 buildAndroidEntities();
-// each TV's app in front, what's playing (play/pause, title), screen and volume: every 3 s while the remote is
+// each TV's app in front, what's playing (play/pause, title), screen and volume while the remote is
 // awake (one adb shell call per TV; only changes are sent to the remote, so Triggers see play/pause quickly)
-let aaPolling = false;
+let aaPolling = false, aaTick = 0;
 // (while the remote sleeps, only if a trigger is switched on: one may wait for the TV to play or pause)
-setInterval(() => { if (connected && !aaPolling && (!standby || triggers?.triggers.some((t) => t.on))) { aaPolling = true; androidApps.poll().catch(() => {}).finally(() => { aaPolling = false; }); } }, 3000);
+// every second: what's playing and the screen; every 5 s: also the app in front and the volume
+setInterval(() => { if (connected && !aaPolling && (!standby || triggers?.triggers.some((t) => t.on))) { aaPolling = true; androidApps.poll({ quick: aaTick++ % 5 !== 0 }).catch(() => {}).finally(() => { aaPolling = false; }); } }, 1000);
 deviceStates = new DeviceStates({ getCore: () => core, file: path.join(api.getConfigDirPath(), "states_seen.json"), remote: remoteState, log, warn });
 initSmart();
 // Triggers: "when a device changes, do these steps" (run by the smart engine)

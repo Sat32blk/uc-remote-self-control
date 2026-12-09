@@ -55,7 +55,7 @@ let state = 3, wake = "Awake";
 const tv = await startMockAdbd({ approve: "auto", shell: (c) => {
   if (c.includes("@@sc@@")) return c.split("; echo @@sc@@; ").map((p) => {
     if (p.startsWith("dumpsys activity")) return "  mResumedActivity: ActivityRecord{abc u0 com.plexapp.android/.X t1}\n";
-    if (p === "dumpsys media_session") return ms(state);
+    if (p.startsWith("dumpsys media_session")) return ms(state).split("\n").filter((l) => /ownerPid=|package=|active=|state=PlaybackState|description=|volumeType=/.test(l)).join("\n") + "\n";
     if (p.startsWith("dumpsys power")) return `  mWakefulness=${wake}\n`;
     if (p === "cat /proc/uptime") return "1010.00 2000.00\n";
     if (p.startsWith("cmd media_session volume")) return "volume is 6 in range [0..15]\n";
@@ -88,6 +88,9 @@ wake = "Dreaming"; state = 3;
 await aa.refresh(d.id);
 ok(aa.attrs(d).state === "PLAYING", "music playing under the screen saver: playing");
 ok((await aa.command(d.id, "volume", { volume: 100 })) === 200 && tv.state.commands.some((c) => c.includes("--set 15")), "set volume: 100 % = 15 of 15");
+state = 2; await aa.refresh(d.id, { quick: true });
+ok(aa.attrs(d).state === "PAUSED" && aa.attrs(d).volume === 40 && aa.attrs(d).source === "Plex", "the quick check: play state changes, the volume and app in front are kept");
+state = 3;
 const ck = await aa.check(d.id);
 ok(ck.attrs.state === "PLAYING" && ck.sessions.length === 2 && ck.picked === "com.plexapp.android" && ck.raw["media sessions"].includes("ownerPid") && ck.raw.screen.includes("Dreaming"), "the TV report: what the remote gets, the sessions and what the TV printed");
 aa.closeAll(); tv.server.close();

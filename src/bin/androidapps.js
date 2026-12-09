@@ -94,8 +94,12 @@ export function parseVolume(out) {
 }
 export const parseMuted = (out) => { const m = /STREAM_MUSIC:[\s\S]*?Muted:\s*(true|false)/.exec(String(out)); return m ? m[1] === "true" : null; };
 const SEP = "@@sc@@";
+// the quick check (every second): only the media session lines and the screen; the app in front and the
+// volume come with the full check
+const SESSION_LINES = "dumpsys media_session | grep -E 'ownerPid=|package=|active=|state=PlaybackState|description=|volumeType='";
+const QUICK = [SESSION_LINES, "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime"].join(`; echo ${SEP}; `);
 // one shell call per check: the app in front, the media sessions, power, uptime (to work out the play position), music volume
-const CHECK = ["dumpsys activity activities | grep -E 'ResumedActivity'", "dumpsys media_session", "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime",
+const CHECK = ["dumpsys activity activities | grep -E 'ResumedActivity'", SESSION_LINES, "dumpsys power | grep -E 'mWakefulness='", "cat /proc/uptime",
   "cmd media_session volume --stream 3 --get 2>/dev/null || media volume --stream 3 --get 2>/dev/null", "dumpsys audio | grep -A3 -E '^- STREAM_MUSIC:'"].join(`; echo ${SEP}; `);
 
 const KEYS = { cursor_up: 19, cursor_down: 20, cursor_left: 21, cursor_right: 22, cursor_enter: 23, back: 4, home: 3, menu: 82, play_pause: 85, stop: 86, next: 87, previous: 88,
@@ -229,7 +233,7 @@ export class AndroidApps {
     const d = this.dev(id); if (!d) throw new Error("no such device");
     const code = KEYS[cmd]; if (!code) return false;
     await this.shell(d, `input keyevent ${code}`);
-    if (cmd === "home" || cmd === "back" || /^(play_pause|stop|next|previous|fast_forward|rewind|volume_|mute|on|off|toggle)/.test(cmd)) setTimeout(() => this.refresh(id).catch(() => {}), 700);
+    if (cmd === "home" || cmd === "back" || /^(play_pause|stop|next|previous|fast_forward|rewind|volume_|mute|on|off|toggle)/.test(cmd)) setTimeout(() => this.refresh(id).catch(() => {}), 400);
     return true;
   }
   /** What the TV reports right now, raw and as read (the builder's "What the TV reports" button). */
@@ -241,29 +245,35 @@ export class AndroidApps {
       raw: Object.fromEntries(names.map((n, i) => [n, String(raw[i] || "").trim().slice(0, n === "media sessions" ? 6000 : 600)])) };
   }
   /** Which app is in front now, what's playing, the screen and the volume (updates the widget and Triggers). */
-  async refresh(id) {
+  async refresh(id, { quick = false } = {}) {
     const d = this.dev(id); if (!d) return;
-    const out = String(await this.shell(d, CHECK, { timeoutMs: 10000 })).replace(/\r\n/g, "\n");
-    (this.lastRaw ||= {})[id] = out.split(SEP);
-    const [act = "", ms = "", pw = "", up = "", vol = "", au = ""] = out.split(SEP);
+    const out = String(await this.shell(d, quick ? QUICK : CHECK, { timeoutMs: quick ? 5000 : 10000 })).replace(/\r\n/g, "\n");
+    let parts = out.split(SEP);
+    if (quick) parts = ["", ...parts]; // (no app-in-front part)
+    if (!quick) (this.lastRaw ||= {})[id] = parts;
+    const [act = "", ms = "", pw = "", up = ""] = parts;
+    const prev = this.play[id] || {};
+    const vol = quick ? null : parts[4] || "", au = quick ? null : parts[5] || "";
     const pkg = parseFront(act);
     if (pkg && pkg !== this.front[id]) {
       this.front[id] = pkg;
       if (d.apps.some((a) => a.pkg === pkg && a.on)) { d.recent = [pkg, ...d.recent.filter((p) => p !== pkg)].slice(0, 12); this.save(); }
     }
-    const sessions = parseSessions(ms), v = parseVolume(vol), uptime = Number(/^([\d.]+)/.exec(up.trim())?.[1]) || 0;
+    const sessions = parseSessions(ms), uptime = Number(/^([\d.]+)/.exec(up.trim())?.[1]) || 0;
     const session = pickSession(sessions, this.front[id]);
-    this.play[id] = { wake: parseWake(pw), session, uptimeMs: uptime ? uptime * 1000 : 0, at: Date.now(), volume: v?.volume ?? (session?.remote ? session.volume : undefined), max: v?.max ?? (session?.remote ? session.max : undefined), muted: parseMuted(au) };
+    const v = vol === null ? (prev.max ? { volume: prev.volume, max: prev.max } : null) : parseVolume(vol);
+    this.play[id] = { wake: parseWake(pw), session, uptimeMs: uptime ? uptime * 1000 : 0, at: Date.now(), volume: v?.volume ?? (session?.remote ? session.volume : undefined), max: v?.max ?? (session?.remote ? session.max : undefined), muted: au === null ? prev.muted : parseMuted(au) };
     const was = this._last?.[id], now = JSON.stringify(this.attrs(d, true));
     if (was !== now) { (this._last ||= {})[id] = now; this.publish(d); }
   }
   /** Checks the TVs that are on the remote (every pollMs while the remote is awake; driver calls it). */
-  async poll() {
-    for (const d of this.devices.filter((x) => x.added)) {
+  /** quick: only what's playing and the screen (every second); otherwise everything (every few seconds). */
+  async poll({ quick = false } = {}) {
+    await Promise.all(this.devices.filter((x) => x.added).map(async (d) => {
       const c = this.conn.get(d.id);
-      if (c && c.state === "waiting") continue;
-      try { await this.refresh(d.id); } catch {}
-    }
+      if (c && c.state === "waiting") return;
+      try { await this.refresh(d.id, { quick }); } catch {}
+    }));
   }
   closeAll() { for (const c of this.conn.values()) c.close(); this.conn.clear(); }
 

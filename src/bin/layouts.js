@@ -533,7 +533,7 @@ export class SmartLayouts {
   watched() { const out = new Set(); for (const s of this.sets) s.watched(out); return out; }
   event(id) {
     if (!this.enabled || !this.watched().has(id)) return;
-    if (!this.soon) this.soon = setTimeout(() => { this.soon = null; this.refresh(); }, 150);
+    if (!this.soon) this.soon = setTimeout(() => { this.soon = null; this.refresh(); }, 30); // (a few changes at once: one look)
   }
   /** An activity was opened: if it's a default one, its layout is checked at once. */
   activityOn(id) { if (this.sets.some((s) => s.stage === id)) this.refresh(); }
