@@ -1776,10 +1776,14 @@ async function awActivities(fresh = false) {
   }
   const name = (n) => (n && typeof n === "object" ? n.en || Object.values(n)[0] || "" : n || "");
   const list = [];
-  for (const a of all) {
-    if (!a?.entity_id || a.options?.editable === false || launchers?.originalOf?.(a.entity_id) !== a.entity_id) continue;
-    let pages = [];
-    try { pages = (await core.get(`/activities/${encodeURI(a.entity_id)}/ui/pages`)) || []; } catch {}
+  const want = all.filter((a) => a?.entity_id && a.options?.editable !== false && launchers?.originalOf?.(a.entity_id) === a.entity_id);
+  // each activity's pages, 4 at a time (one after another was slow with many activities)
+  const pagesOf = new Map();
+  let next = 0;
+  const one = async () => { for (let i = next++; i < want.length; i = next++) { try { pagesOf.set(want[i].entity_id, (await core.get(`/activities/${encodeURI(want[i].entity_id)}/ui/pages`)) || []); } catch { pagesOf.set(want[i].entity_id, []); } } };
+  await Promise.all([one(), one(), one(), one()]);
+  for (const a of want) {
+    const pages = pagesOf.get(a.entity_id) || [];
     const base = autoWidgets.bases[a.entity_id];
     list.push({ id: a.entity_id, name: name(a.name) || a.entity_id, pages: pages.map((p) => ({
       page_id: p.page_id, name: p.name || "", grid: p.grid || { width: 4, height: 6 },
@@ -1922,14 +1926,16 @@ const webServer = startWebServer({
   layoutsApi: {
     // each one-page activity with its start and power-off sequences: the builder starts a layout's own steps from them
     get: async (fresh) => {
-      const list = [];
-      for (const a of await awActivities(fresh)) {
-        const x = { id: a.id, name: a.name, pages: a.pages.length };
-        if (x.pages === 1) {
-          try { const full = await core.get(`/activities/${encodeURI(a.id)}`); x.on = full?.options?.sequences?.on || []; x.off = full?.options?.sequences?.off || []; } catch { x.on = []; x.off = []; }
+      // (read 4 at a time: one after another was slow with many activities)
+      const acts = await awActivities(fresh), list = acts.map((a) => ({ id: a.id, name: a.name, pages: a.pages.length }));
+      let next = 0;
+      const one = async () => {
+        for (let i = next++; i < list.length; i = next++) {
+          const x = list[i]; if (x.pages !== 1) continue;
+          try { const full = await core.get(`/activities/${encodeURI(x.id)}`); x.on = full?.options?.sequences?.on || []; x.off = full?.options?.sequences?.off || []; } catch { x.on = []; x.off = []; }
         }
-        list.push(x);
-      }
+      };
+      await Promise.all([one(), one(), one(), one()]);
       return { ...smartLayouts.view(), activities: list };
     },
     status: () => smartLayouts.view(),

@@ -243,7 +243,33 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
       req.on("error", reject);
     });
 
-  async function fetchAll(core, pathBase) {
+  // Lists of everything on the remote (devices, integrations) are slow for it to make: kept for 30 s and
+  // shared by requests made at the same time; any change made through the builder drops them. If the
+  // remote doesn't answer, it's asked once more, then the last list it gave is used.
+  const lists = new Map(); // path -> { at, data, wait }
+  const LIST_MS = 30000;
+  function fetchAll(core, pathBase) {
+    const hit = lists.get(pathBase);
+    if (hit?.wait) return hit.wait;
+    if (hit?.data && Date.now() - hit.at < LIST_MS) return Promise.resolve(hit.data);
+    const wait = (async () => {
+      try {
+        let data;
+        try { data = await fetchPages(core, pathBase); }
+        catch (e) { if (e.kind !== "unreachable") throw e; data = await fetchPages(core, pathBase); }
+        lists.set(pathBase, { at: Date.now(), data });
+        return data;
+      } catch (e) {
+        if (hit?.data) { lists.set(pathBase, hit); warn(`builder: ${e.message}; using the list from ${Math.round((Date.now() - hit.at) / 1000)} s ago`); return hit.data; }
+        lists.delete(pathBase);
+        throw e;
+      }
+    })();
+    lists.set(pathBase, { ...(hit || {}), wait });
+    wait.finally(() => { const x = lists.get(pathBase); if (x?.wait === wait) delete x.wait; }).catch(() => {});
+    return wait;
+  }
+  async function fetchPages(core, pathBase) {
     const out = [];
     for (let page = 1; page <= 20; page++) {
       const part = await core.get(`${pathBase}${pathBase.includes("?") ? "&" : "?"}limit=100&page=${page}`);
@@ -736,6 +762,7 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
     }
     const key = `${req.method} ${url === "/index.html" ? "/" : url}`;
     const handler = routes[key];
+    if (req.method !== "GET") lists.clear(); // something may change on the remote: read the lists again
     try {
       if (!handler) return send(res, 404, { error: "not found" });
       if (!PUBLIC.has(key) && !loggedIn(req)) return send(res, 401, { error: "Log in with the web-configurator PIN." });

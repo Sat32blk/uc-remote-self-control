@@ -116,7 +116,8 @@ export class CoreClient {
         method,
         headers,
         body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs)
+        // a list of everything (?limit=…) can take the remote several seconds: give it longer
+        signal: AbortSignal.timeout(method === "GET" && /[?&]limit=/.test(path) ? Math.max(this.timeoutMs, 20000) : this.timeoutMs)
       });
     } catch (e) {
       throw new CoreError(`${method} ${path}: ${e.message}`, 0, "unreachable");
