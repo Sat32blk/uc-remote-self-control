@@ -30,6 +30,7 @@ import { Displays, validateDisplays } from "./displays.js";
 import { AutoWidgets, validateAutoWidgets, MEDIA_FEATURES } from "./autowidgets.js";
 import { SmartLayouts, validateLayouts } from "./layouts.js";
 import { AndroidApps, AA_FEATURES } from "./androidapps.js";
+import { IrDevices, draftFromFile, features as irFeatures, commandMap as irCommandMap } from "./irdevices.js";
 import { readJson, writeText, readText, exists as fileExists, remove as removeFile } from "./safefile.js";
 import { pctTo255, toPct, hsToRgb, rgbToHs, settingsTables } from "./settings.js";
 import { PIN_PAGE, rulesPage, prettyRules } from "./setup-pages.js";
@@ -700,6 +701,106 @@ const androidApi = {
   picture: androidPicture
 };
 
+// ---------------------------------------------------------------------------
+// IR devices: Global Caché code files imported as media players of this integration; codes go out through
+// any IR emitter the remote knows, and the integration keeps a guess of the device's state. See irdevices.js.
+// ---------------------------------------------------------------------------
+const AREA_IR = "IR devices";
+let irDevices = null;
+const irEntities = {};
+function buildIrEntities() {
+  for (const k of Object.keys(irEntities)) delete irEntities[k];
+  for (const d of irDevices?.devices || []) {
+    if (!d.added) continue;
+    const id = irDevices.entityId(d);
+    const handler = async (entity, cmdId, params) => {
+      const st = await irDevices.command(d.id, cmdId, params || {});
+      return st === 200 ? uc.StatusCodes.Ok : st === 404 ? uc.StatusCodes.NotFound : st === 400 ? uc.StatusCodes.BadRequest : uc.StatusCodes.ServiceUnavailable;
+    };
+    const simple = d.cmds.filter((c) => c.on).map((c) => c.sc);
+    const cls = d.kind === "tv" ? "tv" : d.kind === "receiver" ? "receiver" : "set_top_box";
+    irEntities[id] = new uc.MediaPlayer(id, { en: d.name }, { features: irFeatures(d), area: AREA_IR, deviceClass: cls, attributes: irDevices.attrs(d), options: { simple_commands: simple }, cmdHandler: handler });
+  }
+}
+function publishIr(id, attrs) {
+  const full = `${OWN_PREFIX}.${id}`;
+  try { core?.entityEvent(full, attrs); triggers?.event(full, attrs); smartLayouts?.event(full); } catch (err) { warn("ir devices:", err.message); }
+  const e = irEntities[id];
+  if (e && !api.updateEntityAttributes(id, attrs)) Object.assign(e.attributes, attrs);
+}
+/** Smart Controls' and triggers' steps that use an entity: [{ where, entity, cmd_id, params }]. */
+function ownStepsFor(ent) {
+  const out = [], alias = smart?.rules?.aliases || {};
+  const walk = (x, where) => {
+    if (!x || typeof x !== "object") return;
+    if (Array.isArray(x)) { for (const y of x) walk(y, where); return; }
+    if (typeof x.cmd === "string" && typeof x.entity === "string") { const e = alias[x.entity] || x.entity; if (e === ent) out.push({ where, entity: e, cmd_id: x.cmd, params: x.params || {} }); }
+    for (const v of Object.values(x)) if (v && typeof v === "object") walk(v, where);
+  };
+  for (const b of smart?.rules?.buttons || []) walk(b, `Smart Control ${b.name || b.id}`);
+  for (const t of triggers?.triggers || []) walk(t, `Trigger ${t.name || t.id}`);
+  return out;
+}
+const irApi = {
+  view: () => ({ ...irDevices.view(), entityPrefix: `${OWN_PREFIX}.` }),
+  emitters: async () => {
+    if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
+    const list = await core.get("/ir/emitters");
+    return { emitters: (Array.isArray(list) ? list : []).map((e) => ({ id: e.device_id || e.id, name: typeof e.name === "string" ? e.name : e.name?.en || e.device_id, type: e.type || "", active: e.active !== false, ports: (e.ports || []).map((p) => ({ id: String(p.port_id ?? p.id), name: p.name || String(p.port_id) })) })) };
+  },
+  parse: (b) => draftFromFile(String(b.text || ""), String(b.file || "")),
+  save: (b) => {
+    const d = irDevices.put(b.device || b);
+    if (d.added) { buildIrEntities(); registerEntities(); irDevices.publish(d); }
+    return irDevices.view(d.id);
+  },
+  remove: async (b) => {
+    const d = irDevices.dev(b.id);
+    if (d?.added && core) { try { await core.request("DELETE", `/entities/${encodeURI(`${OWN_PREFIX}.${irDevices.entityId(d)}`)}`); } catch {} }
+    irDevices.remove(b.id); buildIrEntities(); registerEntities();
+    return irDevices.view();
+  },
+  /** Sends one code without changing anything: a saved command (id, key) or a code from an import not saved yet. */
+  test: async (b) => {
+    if (b.code) {
+      if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
+      if (!b.emitter) throw Object.assign(new Error("Pick where the codes go out first."), { code: 409 });
+      if (!/^0000([\s,][0-9a-fA-F]{4}){3,}$/.test(String(b.code).trim())) throw Object.assign(new Error("not a raw Pronto code"), { code: 400 });
+      const body = { code: String(b.code).trim(), format: "PRONTO" };
+      if (b.port) body.port_id = String(b.port);
+      await core.request("PUT", `/ir/emitters/${encodeURIComponent(b.emitter)}/send`, body);
+      return { sent: true };
+    }
+    const c = await irDevices.send(b.id, b.key, { test: true }); return { sent: c.key };
+  },
+  send: async (b) => { await irDevices.send(b.id, b.key); return irDevices.view(b.id); },
+  set: (b) => { irDevices.setValue(b.id, b.v, b.to); return irDevices.view(b.id); },
+  usage: async (b) => {
+    const d = irDevices.dev(b.id);
+    if (!d) throw Object.assign(new Error("no such device"), { code: 404 });
+    return { used: await irDevices.usage(b.id, ownStepsFor(`${OWN_PREFIX}.${irDevices.entityId(d)}`)) };
+  },
+  /** Puts the device on the remote (and keeps it there): entity, then the remote's own list. */
+  publish: async (b) => {
+    const d = irDevices.dev(b.id);
+    if (!d) throw Object.assign(new Error("no such device"), { code: 404 });
+    if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
+    d.added = true; irDevices.save(true);
+    buildIrEntities(); registerEntities();
+    const ent = `${OWN_PREFIX}.${irDevices.entityId(d)}`;
+    let added = false;
+    try { await core.get(`/entities/${encodeURI(ent)}`); } catch (e) {
+      if (e.status && e.status !== 404) throw e;
+      try { await core.get(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities?filter=NEW&reload=true&limit=100`); } catch {}
+      await core.post(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities`, [irDevices.entityId(d)]);
+      added = true;
+    }
+    irDevices.publish(d);
+    log(`ir devices: ${d.name} ${added ? "added to" : "updated on"} the remote`);
+    return { entity: ent, added, device: irDevices.view(d.id) };
+  }
+};
+
 function registerEntities() {
   api.clearAvailableEntities();
   for (const [, id] of LAYOUT) api.addAvailableEntity(entities[id]);
@@ -710,6 +811,7 @@ function registerEntities() {
   for (const e of Object.values(controlEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
+  for (const e of Object.values(irEntities)) api.addAvailableEntity(e);
   for (const e of webviewEntities) api.addAvailableEntity(e);
   syncConfiguredEntities();
 }
@@ -1717,6 +1819,9 @@ remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(),
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
 remotePages.android = androidApps; // the Keyboard page types into these TVs
 buildAndroidEntities();
+irDevices = new IrDevices({ file: path.join(api.getConfigDirPath(), "ir_devices.json"), getCore: () => core, prefix: OWN_PREFIX + ".", onChange: publishIr,
+  setVar: (name, value) => { if (smart && smart.vars[name] !== value) { smart.vars[name] = value; smart.saveVars(); } }, log, warn });
+buildIrEntities();
 // each TV's app in front, what's playing (play/pause, title), screen and volume while the remote is
 // awake (one adb shell call per TV; only changes are sent to the remote, so Triggers see play/pause quickly)
 let aaPolling = false, aaTick = 0;
@@ -1812,6 +1917,7 @@ const webServer = startWebServer({
   dataDir: api.getConfigDirPath(),
   onScreen: () => onScreen(),
   androidApi,
+  irApi,
   autoWidgetsApi: {
     get: async (fresh) => ({ ...autoWidgets.view(), activities: await awActivities(fresh), own: OWN_PREFIX }),
     status: () => ({ status: autoWidgets.status, paused: autoWidgets.paused }),

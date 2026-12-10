@@ -517,6 +517,28 @@ details.more summary{cursor:pointer;font-weight:600}
 .aa-bar{justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 :root[data-dark] .aa-pill.ok{background:#14381f;color:#86efac}:root[data-dark] .aa-pill.wait{background:#3a3110;color:#fde68a}:root[data-dark] .aa-pill.err{background:#3b1512;color:#fecaca}
 :root[data-dark] .aa-new{background:#1b2a44;color:#8ab4f8}:root[data-dark] .aa-try{color:#8ab4f8}
+.ir-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.ir-tabs button{border:1px solid var(--line2);background:var(--field);color:var(--ink);padding:6px 12px;border-radius:999px;cursor:pointer;font:inherit;font-size:14px}
+.ir-tabs button.on{background:var(--acc);border-color:var(--acc);color:var(--accfg)}
+.ir-tabs .n{opacity:.75;font-size:12px;margin-left:5px}
+.ir-stats{display:flex;gap:10px;flex-wrap:wrap}.ir-stats>div{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:110px}.ir-stats b{font-size:17px}.ir-stats span{font-size:12px;color:var(--mute)}
+.ir-f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute);flex:1;min-width:190px}.ir-f input,.ir-f select{font-size:15px}
+.ir-grp{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;overflow:hidden}
+.ir-grp>summary{list-style:none;cursor:pointer;padding:8px 10px;display:flex;gap:8px;align-items:center;background:var(--soft);flex-wrap:wrap}
+.ir-grp>summary::-webkit-details-marker{display:none}
+.ir-t{width:100%;border-collapse:collapse}.ir-t td{padding:5px 8px;border-top:1px solid var(--line);vertical-align:middle;font-size:14px}
+.ir-t tr.off td{opacity:.5}
+.ir-nm{width:100%;border:1px solid transparent;background:transparent;color:var(--ink);padding:3px 5px;font:inherit;border-radius:6px}.ir-nm:hover,.ir-nm:focus{border-color:var(--line2);background:var(--field)}
+.ir-sc{font:12px ui-monospace,monospace;border:1px solid transparent;background:transparent;color:var(--mute);padding:1px 5px;width:180px;border-radius:5px}.ir-sc:hover,.ir-sc:focus{border-color:var(--line2);background:var(--field)}
+.ir-chip{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:12.5px;color:var(--ink);white-space:nowrap;cursor:default}
+button.ir-chip{cursor:pointer}.ir-chip.set{background:#eaf1fd;border-color:#c9dbf8;color:#1d4f91}.ir-chip.warn{background:var(--warnbg);border-color:var(--warnline);color:var(--warnink)}
+.ir-used{display:inline-block;padding:1px 8px;border-radius:999px;background:#e7f6ec;color:#166534;font-size:12px;font-weight:600;white-space:nowrap;cursor:help}
+.ir-use{width:120px}.ir-dup{color:var(--warnink);font-size:12px}
+.ir-vals{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}.ir-val{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.ir-val h4{margin:0;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.ir-val code{font-size:12px;background:var(--soft);padding:1px 6px;border-radius:6px;font-weight:400}
+.ir-how{font-size:13px;border-radius:8px;padding:5px 8px}.ir-how.ok{background:#e7f6ec;color:#166534}.ir-how.warn{background:var(--warnbg);color:var(--warnink)}
+.ir-opts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.ir-map td:first-child{color:var(--mute);width:38%}
+:root[data-dark] .ir-chip.set{background:#1b2a44;border-color:#29406a;color:#8ab4f8}:root[data-dark] .ir-used,:root[data-dark] .ir-how.ok{background:#16301f;color:#7ddc9c}
 </style>
 </head>
 <body>
@@ -3684,6 +3706,229 @@ async function intgAction(fn, okText) {
     await loadAll(); dvIntg = keep; renderAll(); setMode("dev");
   });
 }
+// ---- IR devices: Global Caché code files as devices of this integration, sent through any IR emitter ----
+const IR_KEY = "__ir";
+let IR = { loaded: false, loading: false, devices: [], emitters: null, emErr: "", sel: null, draft: null, tab: "file", q: "", used: {}, usedBusy: false, msg: "", err: false, busy: "", meaningOpen: null };
+const IR_GROUPS = ["Power", "Inputs", "Volume", "Sound modes", "Picture modes", "Navigation", "Playback", "Digits", "Colors", "Other", "Rarely used"];
+const IR_VALUES = { power: "Power", input: "Input", volume: "Volume", mute: "Mute", sound: "Sound mode", picture: "Picture mode", eco: "Eco mode", sleep: "Sleep timer" };
+const IR_KINDS = [["tv", "TV / projector"], ["receiver", "Receiver / sound bar"], ["player", "Player / console / streamer"], ["other", "Something else"]];
+async function irApi(path, body) {
+  const r = await fetch("/api/ir" + path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body) } : { credentials: "same-origin" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+async function irLoad() {
+  if (IR.loading) return;
+  IR.loading = true;
+  try { const v = await irApi(""); IR.devices = v.devices || []; IR.loaded = true; }
+  catch (e) { IR.msg = "IR devices couldn't be read: " + e.message; IR.err = true; IR.loaded = true; }
+  IR.loading = false;
+  if (!IR.emitters) irApi("/emitters", {}).then((r) => { IR.emitters = r.emitters; }).catch((e) => { IR.emitters = []; IR.emErr = e.message; }).finally(() => { if (mode === "dev") renderDevices(); });
+  if (mode === "dev") renderDevices();
+}
+function irSay(t, err = false) { IR.msg = t; IR.err = err; }
+async function irDo(label, fn) {
+  IR.busy = label; irSay(""); renderDevices();
+  try { await fn(); } catch (e) { irSay(e.message, true); }
+  IR.busy = ""; renderDevices();
+}
+function irListCard(q) {
+  const n = IR.devices.length, on = IR.devices.filter((d) => d.added).length;
+  const pick = () => { dvIntg = IR_KEY; dvQ = ""; $("#dv-q").value = ""; renderDevices(); };
+  return el("div", { class: "mcard" + (dvIntg === IR_KEY && !q ? " on" : ""), role: "button", tabindex: "0", on: { click: pick, keydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } } },
+    el("span", {}, el("b", {}, "IR devices"), " ", el("span", { class: "aa-new" }, "new"), el("br"), el("span", { class: "k" }, n ? `${n} device${n === 1 ? "" : "s"} · ${on} on the remote` : "Import Global Caché code files")));
+}
+/** Opens a device (a copy you edit until Save) and reads where its commands are used. */
+function irOpen(d) {
+  IR.sel = d.id; IR.draft = JSON.parse(JSON.stringify(d)); IR.tab = d.added ? "cmds" : "file"; IR.q = ""; irSay("");
+  if (d.added && !IR.used[d.id]) irUsage(d.id);
+}
+async function irUsage(id) {
+  IR.usedBusy = true; renderDevices();
+  try { IR.used[id] = (await irApi("/usage", { id })).used || {}; } catch (e) { IR.used[id] = null; irSay("Couldn't check where the commands are used: " + e.message, true); }
+  IR.usedBusy = false; renderDevices();
+}
+function irImport(file) {
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) { irSay("That file is too big (3 MB at most).", true); renderDevices(); return; }
+  const rd = new FileReader();
+  rd.onload = () => irDo("Reading the file…", async () => {
+    const draft = await irApi("/parse", { text: String(rd.result || ""), file: file.name });
+    const em = (IR.emitters || [])[0];
+    IR.sel = null; IR.tab = "file"; IR.q = "";
+    IR.draft = { ...draft, emitter: em ? { id: em.id, port: em.ports?.[0]?.id || "" } : null, opts: { turnOnFirst: true, skipSame: false, onWait: 2, volStep: 1 }, vals: {} };
+    irSay(`${draft.cmds.length} commands read from ${draft.file}.${draft.problems?.length ? " Left out: " + draft.problems.slice(0, 3).join("; ") : ""}`);
+  });
+  rd.readAsText(file);
+}
+const irUsedOf = (key) => (IR.sel && IR.used[IR.sel] ? IR.used[IR.sel][key] || [] : []);
+function irMeaningText(m) {
+  if (!m) return "just sends it";
+  const V = IR_VALUES[m.v] || m.v;
+  if (m.flip) return `${V}: flips`;
+  if (m.step) return `${V} ${m.step > 0 ? "+1 step" : "−1 step"}`;
+  return `${V} = ${m.to}`;
+}
+function irMeaningEditor(c) {
+  const val = !c.m ? "" : c.m.flip ? `${c.m.v}:flip` : c.m.step ? `${c.m.v}:${c.m.step > 0 ? "+1" : "-1"}` : ["power", "mute"].includes(c.m.v) && ["On", "Off"].includes(c.m.to) ? `${c.m.v}:${c.m.to}` : `${c.m.v}=`;
+  const opts = [["", "just sends it"], ["power:On", "Power = On"], ["power:Off", "Power = Off"], ["power:flip", "Power: flips"], ["mute:On", "Mute = On"], ["mute:Off", "Mute = Off"], ["mute:flip", "Mute: flips"],
+    ["volume:+1", "Volume +1 step"], ["volume:-1", "Volume −1 step"], ["volume=", "Volume = … dB"], ["input=", "Input = …"], ["sound=", "Sound mode = …"], ["picture=", "Picture mode = …"], ["eco=", "Eco mode = …"], ["sleep=", "Sleep timer = …"]];
+  const txtIn = el("input", { type: "text", value: c.m?.to && val.endsWith("=") ? c.m.to : "", maxlength: "40", style: "width:120px", placeholder: "value", on: { change: (e) => { if (c.m) c.m.to = e.target.value.trim() || c.m.to; } } });
+  const sel = el("select", { "aria-label": "What it sets", on: { change: (e) => {
+    const x = e.target.value;
+    if (!x) c.m = null;
+    else if (x.endsWith("=")) c.m = { v: x.slice(0, -1), to: c.m?.to || (x === "volume=" ? "-40 dB" : c.name.replace(/^(input|mode|picture mode)\s+/i, "")) };
+    else { const [v, a] = x.split(":"); c.m = a === "flip" ? { v, flip: true } : a === "+1" || a === "-1" ? { v, step: Number(a) } : { v, to: a }; }
+    renderDevices();
+  } } }, opts.map(([k, t]) => el("option", { value: k, selected: k === val }, t)));
+  return el("span", { class: "row", style: "gap:4px;flex-wrap:nowrap" }, sel, val.endsWith("=") ? txtIn : "", el("button", { class: "btn small", type: "button", on: { click: () => { IR.meaningOpen = null; renderDevices(); } } }, "OK"));
+}
+function irPanel() {
+  if (!IR.loaded) { irLoad(); return el("section", { class: "card" }, el("p", { class: "hint" }, "Reading your IR devices…")); }
+  const fileIn = el("input", { type: "file", accept: ".csv,.txt,text/csv", style: "display:none", on: { change: (e) => irImport(e.target.files[0]) } });
+  const top = el("section", { class: "card" },
+    el("h2", {}, "IR devices"),
+    el("p", { class: "hint", style: "margin:4px 0 10px" }, "Import a ", el("b", {}, "Global Caché"), " code file (.csv from the iR Database or Control Tower) and the device becomes a media player of this integration. Its codes go out through any IR emitter your remote knows: its own IR, a dock, or an emitter another integration adds (Global Caché, Broadlink…). Because every command goes through it, it keeps a guess of what the device is doing (on, input, volume…) for Triggers, Smart Controls and Smart Layouts."),
+    el("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center" }, fileIn, el("button", { class: "btn primary", type: "button", disabled: !!IR.busy, on: { click: () => fileIn.click() } }, "＋ Import a Global Caché file…"),
+      IR.devices.map((d) => el("button", { class: "btn" + (IR.sel === d.id ? " sel" : ""), type: "button", on: { click: () => { irOpen(d); renderDevices(); } } }, d.name, el("span", { class: "hint", style: "margin-left:6px" }, `${d.cmds.filter((c) => c.on).length} · ${d.added ? (d.vals?.power === "On" ? "on" : d.vals?.power === "Off" ? "off" : "?") : "not on the remote"}`)))),
+    IR.busy ? el("p", { class: "status", role: "status", style: "margin:8px 0 0" }, IR.busy) : "",
+    IR.msg ? el("p", { class: IR.err ? "warn" : "status ok", role: "status", style: "margin:8px 0 0" }, IR.msg) : "");
+  return el("div", { class: "aa ir" }, top, IR.draft ? irEditor(IR.draft) : (IR.devices.length ? "" : el("p", { class: "hint", style: "margin:4px 2px" }, "No IR devices yet.")));
+}
+function irEditor(d) {
+  const kept = d.cmds.filter((c) => c.on).length;
+  const vals = {};
+  for (const c of d.cmds) if (c.on && c.m) (vals[c.m.v] ||= []).push(c);
+  const tabs = [["file", "1 · File", ""], ["cmds", "2 · Commands", kept], ["vals", "3 · Values it keeps", Object.keys(vals).length], ["remote", "4 · On the remote", ""]];
+  const saved = d.id && IR.devices.find((x) => x.id === d.id);
+  const save = async (publish) => {
+    const r = await irApi("/save", { device: d });
+    const i = IR.devices.findIndex((x) => x.id === r.id); if (i >= 0) IR.devices[i] = r; else IR.devices.push(r);
+    IR.sel = r.id; IR.draft = JSON.parse(JSON.stringify(r));
+    if (publish) { const p = await irApi("/publish", { id: r.id }); const j = IR.devices.findIndex((x) => x.id === r.id); IR.devices[j] = p.device; IR.draft = JSON.parse(JSON.stringify(p.device)); irSay(`${r.name} ${p.added ? "is on the remote now" : "updated on the remote"}: find it under Remote Self-Control when you add a device to an activity.`); if (p.added && !DEV[p.entity] && !remoteRefuses()) { const keep = IR_KEY; await busy(async () => { await loadAll(); dvIntg = keep; renderAll(); setMode("dev"); }); } }
+    else irSay("Saved.");
+  };
+  const bar = el("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center" },
+    el("button", { class: "btn primary", type: "button", disabled: !!IR.busy, on: { click: () => irDo("Saving…", () => save(true)) } }, saved?.added ? "Save and update the remote" : "Save and add to the remote"),
+    !saved?.added ? el("button", { class: "btn", type: "button", disabled: !!IR.busy, on: { click: () => irDo("Saving…", () => save(false)) } }, "Save only") : "",
+    el("button", { class: "btn", type: "button", on: { click: () => { IR.draft = saved ? JSON.parse(JSON.stringify(saved)) : null; if (!saved) IR.sel = null; irSay(""); renderDevices(); } } }, saved ? "Undo changes" : "Cancel"),
+    el("span", { style: "flex:1" }),
+    saved ? el("button", { class: "btn small danger", type: "button", on: { click: (e) => {
+      const b = e.currentTarget, n = Object.keys(IR.used[d.id] || {}).length;
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = n ? `Remove anyway: ${n} commands are used` : "Click again to remove it"; return; }
+      irDo("Removing…", async () => { const v = await irApi("/remove", { id: d.id }); IR.devices = v.devices || []; IR.draft = null; IR.sel = null; irSay("Removed."); });
+    } } }, "Remove device") : "");
+  const body = ({ file: irTabFile, cmds: irTabCmds, vals: irTabVals, remote: irTabRemote })[IR.tab](d, vals, saved);
+  return el("section", { class: "card ir-ed" },
+    el("div", { class: "ir-tabs" }, tabs.map(([k, t, n]) => el("button", { class: IR.tab === k ? "on" : "", type: "button", on: { click: () => { IR.tab = k; renderDevices(); } } }, t, n !== "" ? el("span", { class: "n" }, n) : ""))),
+    body, bar);
+}
+function irEmitterSelect(d) {
+  const list = IR.emitters || [], cur = d.emitter ? `${d.emitter.id}|${d.emitter.port || ""}` : "";
+  const sel = el("select", { "aria-label": "Send through", on: { change: (e) => { const [id, port] = e.target.value.split("|"); d.emitter = id ? { id, port } : null; } } },
+    el("option", { value: "" }, list.length ? "Pick an IR emitter…" : IR.emitters ? "No IR emitters found" : "Reading the IR emitters…"),
+    list.map((em) => el("optgroup", { label: `${em.name}${em.type === "EXTERNAL" ? " (integration)" : em.type === "DOCK" ? " (dock)" : ""}` },
+      (em.ports.length ? em.ports : [{ id: "", name: "default output" }]).map((p) => el("option", { value: `${em.id}|${p.id}`, selected: `${em.id}|${p.id}` === cur }, `${em.name} · ${p.name}`)))));
+  return sel;
+}
+function irTabFile(d) {
+  const st = d.stats || {}, same = d.cmds.filter((c) => c.same?.length).length;
+  const power = d.cmds.find((c) => /^POWER( TOGGLE)?$/i.test(c.key)) || d.cmds.find((c) => /^POWER ON$/i.test(c.key)) || d.cmds[0];
+  return el("div", {},
+    el("div", { class: "ir-stats" },
+      el("div", {}, el("b", {}, d.cmds.length), el("span", {}, "commands")),
+      st.count ? el("div", {}, el("b", {}, st.sendir === st.count ? "Global Caché" : st.pronto ? "Pronto" : "?"), el("span", {}, `sendir ${st.sendir || 0} · Pronto ${st.pronto || 0}`)) : "",
+      st.freqs?.length ? el("div", {}, el("b", {}, st.freqs.map((f) => `${Math.round(f / 100) / 10} kHz`).join(", ")), el("span", {}, "carrier")) : "",
+      el("div", {}, el("b", {}, same), el("span", {}, "share a code with another")), d.file ? el("div", {}, el("b", { style: "font-size:13px" }, d.file), el("span", {}, "file")) : ""),
+    el("div", { class: "row", style: "gap:12px;flex-wrap:wrap;margin-top:12px" },
+      el("label", { class: "ir-f" }, "Name on the remote", el("input", { type: "text", value: d.name, maxlength: "40", on: { input: (e) => { d.name = e.target.value; } } })),
+      el("label", { class: "ir-f" }, "What it is", el("select", { on: { change: (e) => { d.kind = e.target.value; } } }, IR_KINDS.map(([k, t]) => el("option", { value: k, selected: d.kind === k }, t)))),
+      el("label", { class: "ir-f" }, "Send through", irEmitterSelect(d))),
+    el("p", { class: "hint", style: "margin:6px 0 0" }, "Every IR emitter your remote knows: its own IR, docks, and emitters added by integrations (Global Caché, Broadlink…).", IR.emErr ? ` (Couldn't read them: ${IR.emErr})` : ""),
+    el("div", { class: "row", style: "gap:8px;margin-top:10px;align-items:center" },
+      el("button", { class: "btn small", type: "button", disabled: !d.emitter || !power, on: { click: () => irDo(`Sending ${power.name}…`, async () => { await irApi("/test", { code: power.code, emitter: d.emitter.id, port: d.emitter.port }); irSay(`${power.name} sent. Did the device react?`); }) } }, `▶ Test: send ${power ? power.name : "a command"}`),
+      el("span", { class: "hint" }, "Check that the device reacts before going on.")));
+}
+function irTabCmds(d) {
+  const q = IR.q.trim().toLowerCase(), usedMap = IR.sel ? IR.used[IR.sel] : null;
+  const search = el("input", { type: "search", placeholder: "Find a command…", value: IR.q, style: "flex:1;min-width:180px", on: { input: (e) => { IR.q = e.target.value; renderDevices(); const s = document.querySelector(".ir-ed input[type=search]"); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } } } });
+  const out = [el("div", { class: "row", style: "gap:8px;align-items:center;margin-bottom:8px" }, search,
+    el("span", { class: "hint" }, `${d.cmds.filter((c) => c.on).length} of ${d.cmds.length} kept`),
+    IR.sel && IR.devices.find((x) => x.id === IR.sel)?.added ? el("button", { class: "btn small", type: "button", disabled: IR.usedBusy, title: "Looks through your activities, pages, keys, macros, Smart Controls and triggers", on: { click: () => irUsage(IR.sel) } }, IR.usedBusy ? "Checking…" : usedMap ? "Check again where they're used" : "Check where they're used") : ""),
+    el("p", { class: "hint", style: "margin:0 0 8px" }, "Untick what you don't need. Names can be changed; the small name is what the remote shows. The right-hand column is what each command tells the integration about the device: click it to change. ▶ sends the command now (nothing is guessed from a test).")];
+  for (const g of IR_GROUPS) {
+    const list = d.cmds.filter((c) => c.g === g && (!q || c.name.toLowerCase().includes(q) || c.key.toLowerCase().includes(q) || c.sc.toLowerCase().includes(q)));
+    if (!list.length) continue;
+    const on = list.filter((c) => c.on).length, usedN = list.filter((c) => irUsedOf(c.key).length).length;
+    const setAll = (v) => (ev) => { ev.preventDefault(); ev.stopPropagation(); for (const c of list) if (v || !irUsedOf(c.key).length || ev.shiftKey) c.on = v; renderDevices(); };
+    const det = el("details", { class: "ir-grp", open: (q || ["Power", "Inputs", "Volume"].includes(g) || IR.openGrp?.[g]) && !(IR.closedGrp?.[g]) ? true : null,
+      on: { toggle: (e) => { (IR.openGrp ||= {})[g] = e.target.open; (IR.closedGrp ||= {})[g] = !e.target.open; } } },
+      el("summary", {}, el("b", {}, g), el("span", { class: "hint" }, `${on} / ${list.length} kept`), usedN ? el("span", { class: "ir-used" }, `${usedN} in use`) : "", el("span", { style: "flex:1" }),
+        el("button", { class: "btn small", type: "button", title: "Keep all of these", on: { click: setAll(true) } }, "Select all"),
+        el("button", { class: "btn small", type: "button", title: "Leave all of these out (commands in use stay; Shift-click to leave those out too)", on: { click: setAll(false) } }, "Select none")),
+      el("table", { class: "ir-t" }, list.map((c) => {
+        const used = irUsedOf(c.key);
+        const cb = el("input", { type: "checkbox", "aria-label": "Keep " + c.name, on: { change: (e) => { c.on = e.target.checked; renderDevices(); } } }); cb.checked = c.on;
+        const scIn = el("input", { type: "text", class: "ir-sc", value: c.sc, maxlength: "20", title: "The name the remote shows (A–Z, 0–9 and _ . : + # * @ % ( ) ? - /, up to 20)", on: { change: (e) => { c.sc = e.target.value.toUpperCase().replace(/\s+/g, "_").replace(/[^A-Z0-9/_.:+#*@%()?-]/g, "").slice(0, 20) || c.sc; renderDevices(); } } });
+        return el("tr", { class: c.on ? "" : "off" },
+          el("td", { style: "width:26px" }, cb),
+          el("td", {}, el("input", { type: "text", class: "ir-nm", value: c.name, maxlength: "60", on: { change: (e) => { c.name = e.target.value; } } }), el("div", {}, scIn,
+            c.same?.length ? el("span", { class: "ir-dup" }, ` ⚠ same code as ${c.same.join(", ")}`) : "")),
+          el("td", { class: "ir-use" }, used.length ? el("span", { class: "ir-used", title: used.join("\n") }, `in use · ${used.length}`) : usedMap ? el("span", { class: "hint", style: "font-size:12px" }, "not used") : "",
+            used.length && !c.on ? el("div", { class: "ir-dup" }, "⚠ its buttons stop working") : ""),
+          el("td", {}, IR.meaningOpen === c.key ? irMeaningEditor(c) : el("button", { class: "ir-chip" + (c.m ? (c.m.flip ? " warn" : " set") : ""), type: "button", title: "Change what it sets", on: { click: () => { IR.meaningOpen = c.key; renderDevices(); } } }, irMeaningText(c.m))),
+          el("td", { style: "width:40px;text-align:right" }, el("button", { class: "btn small", type: "button", title: "Send it now", disabled: !d.emitter, on: { click: () => irDo(`Sending ${c.name}…`, async () => { await irApi("/test", { code: c.code, emitter: d.emitter.id, port: d.emitter.port }); irSay(`${c.name} sent.`); }) } }, "▶")));
+      })));
+    out.push(det);
+  }
+  return el("div", {}, ...out);
+}
+function irTabVals(d, vals, saved) {
+  const cards = Object.entries(vals).sort((a, b) => Object.keys(IR_VALUES).indexOf(a[0]) - Object.keys(IR_VALUES).indexOf(b[0])).map(([k, cmds]) => {
+    const discrete = cmds.filter((c) => c.m.to != null), flip = cmds.some((c) => c.m.flip), abs = k === "volume" && discrete.length >= 2, rel = cmds.some((c) => c.m.step);
+    let how, cls;
+    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: up / down move a step count (no direct-volume codes)."; cls = abs ? "ok" : "warn"; }
+    else if (discrete.length >= 2 || (discrete.length && !["power", "mute"].includes(k))) { how = `Reliable: ${discrete.length} discrete command${discrete.length > 1 ? "s" : ""}${flip ? " (a toggle too)" : ""}.`; cls = "ok"; }
+    else { how = "Toggle only: if someone uses the original remote the guess goes wrong. Correct it here, or prefer discrete codes."; cls = "warn"; }
+    const options = [...new Set(discrete.map((c) => c.m.to))];
+    const cur = saved?.vals?.[k] ?? null;
+    const choices = k === "volume" && !abs ? [] : options.length ? options : ["On", "Off"];
+    const sel = el("select", { disabled: !saved, on: { change: (e) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: k, to: e.target.value }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(`${IR_VALUES[k]} set to ${e.target.value} (nothing was sent).`); }) } },
+      el("option", { value: "" }, "Unknown"), (cur && !choices.includes(cur) ? [cur, ...choices] : choices).map((o) => el("option", { selected: o === cur }, o)));
+    return el("div", { class: "ir-val" },
+      el("h4", {}, IR_VALUES[k], el("code", {}, `${saved?.id || "…"}_${k}`)),
+      el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0" }, el("span", { class: "hint" }, "Now (guess):"), sel, saved ? el("span", { class: "hint" }, "← correct it") : el("span", { class: "hint" }, "(after saving)")),
+      el("div", { class: "ir-how " + cls }, how),
+      options.length > 1 && k !== "volume" ? el("div", { class: "ir-opts" }, options.slice(0, 24).map((o) => el("span", { class: "ir-chip" }, o)), options.length > 24 ? el("span", { class: "ir-chip" }, `+${options.length - 24}`) : "") : "");
+  });
+  const o = (d.opts ||= {});
+  const chk = (k, def, label, hint) => { const b = el("input", { type: "checkbox", on: { change: (e) => { o[k] = e.target.checked; } } }); b.checked = o[k] ?? def; return el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin:6px 0" }, b, el("span", {}, el("b", {}, label), " ", el("span", { class: "hint" }, hint))); };
+  return el("div", {},
+    el("p", { class: "hint", style: "margin:0 0 10px" }, "IR is one-way: the device never says what it's doing. These are the integration's best guess, updated by every command sent through this device. Triggers, Smart Controls and Smart Layouts use them like any other device's values (power, input, volume, mute and sound mode on the device itself; every value also as a memory value named as shown)."),
+    cards.length ? el("div", { class: "ir-vals" }, cards) : el("p", { class: "hint" }, "No command says anything about the device yet: give some a meaning on the Commands tab."),
+    el("h3", { style: "margin:16px 0 4px;font-size:15px" }, "Smarter sending"),
+    chk("turnOnFirst", true, "Turn it on first.", "Picking an input or sound mode while the guess says off sends Power on first, waits, then the input."),
+    el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0 6px 26px" }, el("span", { class: "hint" }, "Wait after Power on"), el("input", { type: "number", min: "0", max: "10", step: "0.5", value: String(o.onWait ?? 2), style: "width:70px", on: { change: (e) => { o.onWait = Number(e.target.value) || 0; } } }), el("span", { class: "hint" }, "s")),
+    chk("skipSame", false, "Skip what's already set.", "A discrete command for what the guess already says isn't sent again. Off by default: sending it again is harmless and fixes a wrong guess."),
+    el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, "dB")),
+    el("p", { class: "warn", style: "margin-top:10px" }, "Prefer discrete codes (Power on / Power off, one per input) in activities and Smart Controls: a toggle sent when the guess is wrong turns the device the wrong way."));
+}
+function irTabRemote(d, vals, saved) {
+  if (!saved) return el("p", { class: "hint" }, "Save the device to see how it shows up on the remote.");
+  const m = saved.map || { std: {} }, nm = (k) => saved.cmds.find((c) => c.key === k)?.name || k;
+  const rows = [["On / off", [m.std.on, m.std.off].filter(Boolean).map(nm).join(" · ") || (m.std.toggle ? nm(m.std.toggle) + " (both ways)" : "—")], ["Toggle", m.std.toggle ? nm(m.std.toggle) : m.std.on && m.std.off ? "Power on / off by the guess" : "—"],
+    ["Volume up / down", [m.std.volume_up, m.std.volume_down].filter(Boolean).map(nm).join(" · ") || "—"], ["Volume slider", m.abs?.length >= 2 ? `${m.abs.length} direct-volume codes (${m.abs[0].db} to ${m.abs[m.abs.length - 1].db} dB)` : "—"],
+    ["Mute", [m.std.mute_toggle, m.std.mute, m.std.unmute].filter(Boolean).map(nm).join(" · ") || "—"], ["D-pad and OK", ["cursor_up", "cursor_down", "cursor_left", "cursor_right", "cursor_enter"].every((k) => m.std[k]) ? "all five" : ["cursor_up", "cursor_down", "cursor_left", "cursor_right", "cursor_enter"].filter((k) => m.std[k]).map((k) => nm(m.std[k])).join(" · ") || "—"],
+    ["Back / Home / Menu", ["back", "home", "menu"].filter((k) => m.std[k]).map((k) => nm(m.std[k])).join(" · ") || "—"], ["Play / pause / stop…", ["play_pause", "stop", "next", "previous", "fast_forward", "rewind"].filter((k) => m.std[k]).map((k) => nm(m.std[k])).join(" · ") || "—"],
+    ["Digits", m.std.digit_0 ? "0–9" : "—"], ["Input list", m.sources?.length ? `${m.sources.length}: ${m.sources.slice(0, 8).join(", ")}${m.sources.length > 8 ? "…" : ""}` : "—"], ["Sound mode list", m.modes?.length ? `${m.modes.length}: ${m.modes.slice(0, 6).join(", ")}${m.modes.length > 6 ? "…" : ""}` : "—"],
+    ["Every kept command", `${saved.cmds.filter((c) => c.on).length} by name (for buttons, pages and steps)`]];
+  return el("div", {},
+    el("p", { style: "margin:0 0 8px" }, el("b", {}, `“${saved.name}”`), " is a media player of Remote Self-Control. ", saved.added ? `On the remote as ${saved.entity}.` : "Not on the remote yet."),
+    el("table", { class: "ir-t ir-map" }, rows.map(([a, b]) => el("tr", {}, el("td", {}, a), el("td", {}, b)))),
+    el("p", { class: "status ok", style: "margin-top:10px" }, "Where you'll find it: here (Devices › IR devices), and in the web configurator under Integrations › Remote Self-Control, not under Infrared, which only lists the remote's own IR devices."),
+    el("p", { class: "hint" }, "Use it like any device: in activities, on pages and keys, in sequences. In Triggers and Smart Controls, its input, power, volume, mute and sound mode are values you can test (\"when the input becomes Game\")."));
+}
 // ---- Android apps: TVs over network debugging, their apps on the remote (one "<name> apps" media player each) ----
 const AA_KEY = "__android";
 let AA = { loaded: false, loading: false, devices: [], prefix: "self_control.main.", msg: {}, err: {}, busy: {}, open: {}, showSys: {}, top: "", topErr: false };
@@ -3839,7 +4084,7 @@ function renderDevices() {
   $("#dv-sum").textContent = `${INTG.length} integrations · ${all.filter((e) => e.added).length} devices on the remote`;
   $("#dv-intgs").replaceChildren(...INTG.map((i) => el("div", { class: "mcard" + (i.id === dvIntg && !q ? " on" : ""), role: "button", tabindex: "0", on: { click: () => { dvMsg = ""; dvIntg = i.id; dvQ = ""; $("#dv-q").value = ""; dvPick.clear(); dvRemPick.clear(); dvEnt = null; renderDevices(); } } },
     el("span", {}, el("b", {}, i.name), el("br"), el("span", { class: "k" }, el("span", { class: "stdot " + i.status }), STATUS_TXT[i.status], ` · ${entsOf(i).filter((e) => e.added).length} added`, i.ents && i.ents.some((e) => !e.added) ? el("b", { style: "color:var(--acc)" }, ` · ${i.ents.filter((e) => !e.added).length} to add`) : "")))));
-  $("#dv-intgs").append(aaListCard(q));
+  $("#dv-intgs").append(aaListCard(q), irListCard(q));
   const row = (e, pickSet, showIntg) => {
     const uses = e.added ? entUses(e.id).length : 0;
     return el("div", { class: "erow" + (dvEnt === e.id ? " on" : ""), on: { click: () => { dvEnt = e.id; renderDevices(); } } },
@@ -3856,6 +4101,8 @@ function renderDevices() {
       el("div", { class: "elist" }, ...hits.map((e) => row(e, e.added ? dvRemPick : dvPick, true))), hits.length ? "" : el("p", { class: "hint" }, "Nothing matches.")));
   } else if (dvIntg === AA_KEY) {
     main.replaceChildren(aaPanel());
+  } else if (dvIntg === IR_KEY) {
+    main.replaceChildren(irPanel());
   } else if (!cur) {
     main.replaceChildren(el("section", { class: "card" }, el("p", { class: "hint" }, "No integrations on the remote.")));
   } else {

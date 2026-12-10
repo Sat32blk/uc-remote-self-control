@@ -156,7 +156,7 @@ export function buildCatalog(entities, commandDefs, ownIntegrationPrefix) {
   return { devices, activities, own };
 }
 
-export function startWebServer({ androidApi, remotePagePath = null, remotePages = () => null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, layoutsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
+export function startWebServer({ androidApi, irApi = null, remotePagePath = null, remotePages = () => null, port, pagePath, getCore, makePinClient, smart, controls, settings, loadRulesText, defaultRulesText, saveRules, validate, stateIcons, validateIcons, onIconsChanged, extras, controlsApi, deviceStates, validateExtras, onExtrasChanged, returnSettings, saveReturn, pagesApi = null, launchersApi = null, triggersApi = null, statsApi = null, displaysApi = null, autoWidgetsApi = null, layoutsApi = null, cleanup = null, version = "", editorPath = null, dataDir = null, onScreen = () => null, log, warn }) {
   /** Everything set up here as one backup; withPictures = include the custom pictures (base64). */
   async function buildBackup(withPictures) {
     const core = getCore();
@@ -609,6 +609,16 @@ export function startWebServer({ androidApi, remotePagePath = null, remotePages 
       const body = await readJson(req);
       try { send(res, 200, (await androidApi[k === "apps" ? "setApps" : k](body)) ?? { ok: true }); }
       catch (e) { send(res, e.code && e.code >= 400 && e.code < 600 ? e.code : 400, { error: e.message, code: typeof e.code === "string" ? e.code : undefined }); }
+    }])),
+    "GET /api/ir": async (req, res) => {
+      if (!irApi) return send(res, 404, { error: "IR devices aren't in this build." });
+      send(res, 200, irApi.view());
+    },
+    ...Object.fromEntries(["emitters", "parse", "save", "remove", "test", "send", "set", "usage", "publish"].map((k) => [`POST /api/ir/${k}`, async (req, res) => {
+      if (!irApi) return send(res, 404, { error: "IR devices aren't in this build." });
+      const body = await readJson(req, 4 * 1024 * 1024); // (a code file or a device with hundreds of codes)
+      try { send(res, 200, (await irApi[k](body)) ?? { ok: true }); }
+      catch (e) { send(res, e.code && e.code >= 400 && e.code < 600 ? e.code : e.status && e.status >= 400 ? 502 : 400, { error: e.message }); }
     }])),
     "GET /api/layouts": async (req, res) => {
       if (!layoutsApi) return send(res, 404, { error: "Smart Layouts aren't in this build." });
