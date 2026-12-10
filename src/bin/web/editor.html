@@ -3832,6 +3832,23 @@ function irEmitterSelect(d) {
       (em.ports.length ? em.ports : [{ id: "", name: "default output" }]).map((p) => el("option", { value: `${em.id}|${p.id}`, selected: `${em.id}|${p.id}` === cur }, `${em.name} · ${p.name}`)))));
   return sel;
 }
+/**
+ * ▶: on a saved device it's sent like from the remote (its values follow: Power on → on); while importing,
+ * or for a command not saved yet, it's only a test.
+ */
+async function irSendNow(d, c) {
+  const saved = d.id && IR.devices.find((x) => x.id === d.id);
+  const sc = saved?.cmds.find((x) => x.key === c.key && x.on && x.code === c.code);
+  if (saved && sc && saved.emitter?.id === d.emitter?.id && saved.emitter?.port === d.emitter?.port) {
+    const r = await irApi("/send", { id: saved.id, key: c.key });
+    const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; d.vals = r.vals;
+    const changed = c.m ? ` ${IR_VALUES[c.m.v]} is now ${r.vals?.[c.m.v] ?? "unknown"}.` : "";
+    irSay(`${c.name} sent.${changed}`);
+  } else {
+    await irApi("/test", { code: c.code, emitter: d.emitter.id, port: d.emitter.port });
+    irSay(`${c.name} sent as a test (save first for the values to follow).`);
+  }
+}
 function irTabFile(d) {
   const st = d.stats || {}, same = d.cmds.filter((c) => c.same?.length).length;
   const power = d.cmds.find((c) => /^POWER( TOGGLE)?$/i.test(c.key)) || d.cmds.find((c) => /^POWER ON$/i.test(c.key)) || d.cmds[0];
@@ -3847,7 +3864,7 @@ function irTabFile(d) {
       el("label", { class: "ir-f" }, "Send through", irEmitterSelect(d))),
     el("p", { class: "hint", style: "margin:6px 0 0" }, "Every IR emitter your remote knows: its own IR, docks, and emitters added by integrations (Global Caché, Broadlink…).", IR.emErr ? ` (Couldn't read them: ${IR.emErr})` : ""),
     el("div", { class: "row", style: "gap:8px;margin-top:10px;align-items:center" },
-      el("button", { class: "btn small", type: "button", disabled: !d.emitter || !power, on: { click: () => irDo(`Sending ${power.name}…`, async () => { await irApi("/test", { code: power.code, emitter: d.emitter.id, port: d.emitter.port }); irSay(`${power.name} sent. Did the device react?`); }) } }, `▶ Test: send ${power ? power.name : "a command"}`),
+      el("button", { class: "btn small", type: "button", disabled: !d.emitter || !power, on: { click: () => irDo(`Sending ${power.name}…`, async () => { await irSendNow(d, power); irSay(IR.msg + " Did the device react?"); }) } }, `▶ Test: send ${power ? power.name : "a command"}`),
       el("span", { class: "hint" }, "Check that the device reacts before going on.")));
 }
 function irTabCmds(d) {
@@ -3856,7 +3873,7 @@ function irTabCmds(d) {
   const out = [el("div", { class: "row", style: "gap:8px;align-items:center;margin-bottom:8px" }, search,
     el("span", { class: "hint" }, `${d.cmds.filter((c) => c.on).length} of ${d.cmds.length} kept`),
     IR.sel && IR.devices.find((x) => x.id === IR.sel)?.added ? el("button", { class: "btn small", type: "button", disabled: IR.usedBusy, title: "Looks through your activities, pages, keys, macros, Smart Controls and triggers", on: { click: () => irUsage(IR.sel) } }, IR.usedBusy ? "Checking…" : usedMap ? "Check again where they're used" : "Check where they're used") : ""),
-    el("p", { class: "hint", style: "margin:0 0 8px" }, "Untick what you don't need. Names can be changed; the small name is what the remote shows. The right-hand column is what each command tells the integration about the device: click it to change. ▶ sends the command now (nothing is guessed from a test).")];
+    el("p", { class: "hint", style: "margin:0 0 8px" }, "Untick what you don't need. Names can be changed; the small name is what the remote shows. The right-hand column is what each command tells the integration about the device: click it to change. ▶ sends the command now; on a saved device the values follow, as when it's sent from the remote.")];
   for (const g of IR_GROUPS) {
     const list = d.cmds.filter((c) => c.g === g && (!q || c.name.toLowerCase().includes(q) || c.key.toLowerCase().includes(q) || c.sc.toLowerCase().includes(q)));
     if (!list.length) continue;
@@ -3878,7 +3895,7 @@ function irTabCmds(d) {
           el("td", { class: "ir-use" }, used.length ? el("span", { class: "ir-used", title: used.join("\n") }, `in use · ${used.length}`) : usedMap ? el("span", { class: "hint", style: "font-size:12px" }, "not used") : "",
             used.length && !c.on ? el("div", { class: "ir-dup" }, "⚠ its buttons stop working") : ""),
           el("td", {}, IR.meaningOpen === c.key ? irMeaningEditor(c) : el("button", { class: "ir-chip" + (c.m ? (c.m.flip ? " warn" : " set") : ""), type: "button", title: "Change what it sets", on: { click: () => { IR.meaningOpen = c.key; renderDevices(); } } }, irMeaningText(c.m))),
-          el("td", { style: "width:40px;text-align:right" }, el("button", { class: "btn small", type: "button", title: "Send it now", disabled: !d.emitter, on: { click: () => irDo(`Sending ${c.name}…`, async () => { await irApi("/test", { code: c.code, emitter: d.emitter.id, port: d.emitter.port }); irSay(`${c.name} sent.`); }) } }, "▶")));
+          el("td", { style: "width:40px;text-align:right" }, el("button", { class: "btn small", type: "button", title: "Send it now", disabled: !d.emitter, on: { click: () => irDo(`Sending ${c.name}…`, () => irSendNow(d, c)) } }, "▶")));
       })));
     out.push(det);
   }

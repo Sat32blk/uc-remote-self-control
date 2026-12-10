@@ -22,6 +22,7 @@ const irApi = {
   remove: (b) => { ir.remove(b.id); return ir.view(); },
   test: async (b) => { sent.push(b); return { sent: true }; },
   set: (b) => { ir.setValue(b.id, b.v, b.to); return ir.view(b.id); },
+  send: async (b) => { await ir.send(b.id, b.key); return ir.view(b.id); },
   usage: async () => ({ used: { "POWER ON": ["Watch TV · start sequence", "Watch TV · POWER key"], "INPUT GAME": ["Game time (Smart Control)"] } }),
   publish: async (b) => { const d = ir.dev(b.id); d.added = true; ir.save(true); const ent = "self_control.main." + ir.entityId(d);
     if (!MOCK.S.entities.some((e) => e.entity_id === ent)) MOCK.S.entities.push({ entity_id: ent, entity_type: "media_player", integration_id: "self_control.main", name: { en: d.name }, features: ["on_off"], attributes: { state: "OFF" } });
@@ -85,6 +86,9 @@ ok((await pg.textContent("tr:has(input[value='Power On']) .ir-used")) === "in us
 ok(/1 in use/.test(await pg.textContent(".ir-grp:has(summary:has-text('Inputs')) summary")), "the group says how many are in use");
 await pg.click(".ir-grp:has(summary:has-text('Inputs')) >> text=Select none");
 ok(await pg.isChecked("tr:has(input[value='Input Game']) input[type=checkbox]") && !(await pg.isChecked("tr:has(input[value='Input TV']) input[type=checkbox]")), "Select none keeps commands in use");
+await pg.click("tr:has(input[value='Power On']) button[title='Send it now']");
+await pg.waitForSelector("text=Power is now On");
+ok(ir.devices[0].vals.power === "On", "▶ on a saved device: sent, and the values follow (power on)");
 await pg.uncheck("tr:has(input[value='Power On']) input[type=checkbox]");
 ok(/stop working/.test(await pg.textContent("tr:has(input[value='Power On'])")), "unticking a command in use warns");
 await pg.screenshot({ path: SH + "/ir3.png", fullPage: true });

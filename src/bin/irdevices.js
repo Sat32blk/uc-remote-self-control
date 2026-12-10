@@ -288,7 +288,7 @@ export class IrDevices {
     const a = { state: v.power === "On" ? "ON" : v.power === "Off" ? "OFF" : "UNKNOWN", media_title: v.input || "" };
     if (sources.length) { a.source = v.input || ""; a.source_list = sources; }
     if (modes.length) { a.sound_mode = v.sound || ""; a.sound_mode_list = modes; }
-    if (v.mute === "On" || v.mute === "Off") a.muted = v.mute === "On";
+    if ((v.mute === "On" || v.mute === "Off") && d.cmds.some((c) => c.on && c.m?.v === "mute")) a.muted = v.mute === "On";
     const db = parseFloat(v.volume);
     if (abs.length >= 2 && Number.isFinite(db)) { const lo = abs[0].db, hi = abs[abs.length - 1].db; a.volume = Math.round(Math.max(0, Math.min(100, ((db - lo) / (hi - lo || 1)) * 100))); }
     return a;
