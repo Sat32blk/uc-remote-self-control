@@ -330,7 +330,12 @@ export class IrDevices {
     if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
     const body = { code: c.code, format: "PRONTO" };
     if (d.emitter.port != null && d.emitter.port !== "") body.port_id = String(d.emitter.port);
+    const t0 = Date.now();
     await core.request("PUT", `/ir/emitters/${encodeURIComponent(d.emitter.id)}/send`, body);
+    // how long the remote took to send it (through its emitter); kept for the builder and the log
+    const ms = Date.now() - t0;
+    (this.timing ||= {})[d.id] = { key: c.key, ms, at: Date.now(), avg: Math.round(((this.timing[d.id]?.avg ?? ms) * 3 + ms) / 4) };
+    this.o.log?.(`ir devices: ${d.name}: ${c.sc} sent in ${ms} ms`);
     if (!test) { this.apply(d, c); this.save(); this.publish(d); }
     return c;
   }
@@ -433,7 +438,7 @@ export class IrDevices {
   }
 
   view(id) {
-    const one = (d) => ({ ...clean(d), entity: this.o.prefix + this.entityId(d), map: commandMap(d), features: features(d), attrs: this.attrs(d) });
+    const one = (d) => ({ ...clean(d), entity: this.o.prefix + this.entityId(d), map: commandMap(d), features: features(d), attrs: this.attrs(d), timing: this.timing?.[d.id] || null });
     return id ? one(this.dev(id)) : { devices: this.devices.map(one) };
   }
 }

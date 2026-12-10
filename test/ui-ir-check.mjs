@@ -87,7 +87,7 @@ ok(/1 in use/.test(await pg.textContent(".ir-grp:has(summary:has-text('Inputs'))
 await pg.click(".ir-grp:has(summary:has-text('Inputs')) >> text=Select none");
 ok(await pg.isChecked("tr:has(input[value='Input Game']) input[type=checkbox]") && !(await pg.isChecked("tr:has(input[value='Input TV']) input[type=checkbox]")), "Select none keeps commands in use");
 await pg.click("tr:has(input[value='Power On']) button[title='Send it now']");
-await pg.waitForSelector("text=Power is now On");
+await pg.waitForSelector("text=/Power is now On/");
 ok(ir.devices[0].vals.power === "On", "▶ on a saved device: sent, and the values follow (power on)");
 await pg.uncheck("tr:has(input[value='Power On']) input[type=checkbox]");
 ok(/stop working/.test(await pg.textContent("tr:has(input[value='Power On'])")), "unticking a command in use warns");

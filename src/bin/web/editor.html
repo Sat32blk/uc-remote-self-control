@@ -3843,10 +3843,11 @@ async function irSendNow(d, c) {
     const r = await irApi("/send", { id: saved.id, key: c.key });
     const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; d.vals = r.vals;
     const changed = c.m ? ` ${IR_VALUES[c.m.v]} is now ${r.vals?.[c.m.v] ?? "unknown"}.` : "";
-    irSay(`${c.name} sent.${changed}`);
+    irSay(`${c.name} sent in ${r.timing?.ms ?? "?"} ms.${changed}`);
   } else {
+    const t0 = performance.now();
     await irApi("/test", { code: c.code, emitter: d.emitter.id, port: d.emitter.port });
-    irSay(`${c.name} sent as a test (save first for the values to follow).`);
+    irSay(`${c.name} sent as a test in ${Math.round(performance.now() - t0)} ms (save first for the values to follow).`);
   }
 }
 function irTabFile(d) {
