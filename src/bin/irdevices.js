@@ -308,7 +308,7 @@ export class IrDevices {
     let d = body.id ? this.dev(body.id) : null;
     if (!d) {
       if (this.devices.length >= IR_LIMITS.devices) throw Object.assign(new Error(`at most ${IR_LIMITS.devices} IR devices`), { code: 422 });
-      let id = slug(body.name), n = 2;
+      let id = typeof body.id === "string" && /^[a-z0-9_]{1,40}$/.test(body.id) && !this.dev(body.id) ? body.id : slug(body.name), n = 2;
       while (this.dev(id)) id = `${slug(body.name).slice(0, 27)}_${n++}`;
       d = { id, added: false, vals: { power: "Off", mute: "Off" }, opts: {} };
       this.devices.push(d);

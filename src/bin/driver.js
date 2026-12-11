@@ -743,6 +743,16 @@ function ownStepsFor(ent) {
 }
 const irApi = {
   view: () => ({ ...irDevices.view(), entityPrefix: `${OWN_PREFIX}.` }),
+  /** For backups: every device as saved (codes, names, meanings, ranges, emitter, options; not the guesses). */
+  config: () => irDevices.devices.map((d) => { const { vals, ...x } = irDevices.view(d.id); delete x.entity; delete x.map; delete x.features; delete x.attrs; delete x.timing; return x; }),
+  /** From a backup: the devices are put back as they were (the ones on the remote stay or come back there). */
+  restore: async (b) => {
+    const errs = [];
+    for (const x of b.devices || []) { try { const d = irDevices.put(x); if (x.added) { d.added = true; irDevices.save(true); } } catch (e) { errs.push(`${x.name || x.id}: ${e.message}`); } }
+    buildIrEntities(); registerEntities();
+    for (const d of irDevices.devices) if (d.added) irDevices.publish(d);
+    if (errs.length) throw new Error("IR devices: " + errs.join("; "));
+  },
   emitters: async () => {
     if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
     const list = await core.get("/ir/emitters");

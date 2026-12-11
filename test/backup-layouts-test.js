@@ -13,5 +13,11 @@ const r2 = await restoreBackup(JSON.parse(JSON.stringify(b)), { uploadIcon: asyn
 ok(r2.errors.some((e) => /no such activity/.test(e)) && !r2.done.includes("layouts"), "a Smart Layouts problem is reported");
 const old = await makeBackup({ version: "1.6.1", downloadIcon: async () => null });
 ok(old.parts.layouts === null && (await restoreBackup(old, { uploadIcon: async () => ({}), applyLayouts: async () => { throw new Error("should not run"); } }, ["layouts"])).errors.length === 0, "a backup without Smart Layouts leaves them alone");
+// IR devices ride along the same way
+const irDevs = [{ id: "tv", name: "TV", kind: "tv", added: true, emitter: { id: "UCD3", port: "3" }, ranges: {}, opts: {}, cmds: [{ key: "POWER ON", name: "Power On", sc: "POWER_ON", code: "0000 006D 0001 0000 0010 0020", g: "Power", m: { v: "power", to: "On" }, on: true }] }];
+const bi = await makeBackup({ version: "1.6.3", ir: irDevs, downloadIcon: async () => null });
+let gotIr = null;
+const ri = await restoreBackup(JSON.parse(JSON.stringify(bi)), { uploadIcon: async () => ({}), applyIr: async (x) => { gotIr = x; } }, ["ir"]);
+ok(bi.parts.ir?.devices?.[0]?.cmds?.[0]?.code && ri.done.includes("ir") && gotIr?.devices?.[0]?.emitter?.port === "3", "a backup holds the IR devices and gives them back");
 console.log(failed ? `${failed} FAILED` : "ALL PASSED");
 process.exit(failed ? 1 : 0);

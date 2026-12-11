@@ -174,6 +174,7 @@ export function startWebServer({ androidApi, irApi = null, remotePagePath = null
       launchers: launchersApi ? launchersApi.config() : null,
       triggers: triggersApi ? triggersApi.config() : null,
       layouts: layoutsApi?.config ? layoutsApi.config() : null,
+      ir: irApi?.config ? irApi.config() : null,
       appLinks: (() => { try { return dataDir ? readJsonFile(path.join(dataDir, "app_links.json")) : null; } catch { return null; } })(),
       downloadIcon: async (id) => (await core.download(`/resources/Icon/${encodeURIComponent(id)}`)).body,
       withPictures
@@ -201,6 +202,7 @@ export function startWebServer({ androidApi, irApi = null, remotePagePath = null
       validateTriggers: triggersApi ? (x) => triggersApi.validate({ triggers: x }) : null,
       applyTriggers: (x) => triggersApi.save(x),
       // (checked as when you save them: a problem is a warning, the rest of the backup still goes back)
+      applyIr: irApi?.restore ? (x) => irApi.restore(x) : null,
       applyLayouts: layoutsApi ? async (x) => { const r = await layoutsApi.save(x); if (!r.ok) throw new Error("Smart Layouts: " + (r.errors || []).join("; ")); } : null,
       validateAppLinks: dataDir ? (x) => checkAppLinks(x) : null,
       applyAppLinks: (x) => { fs.mkdirSync(dataDir, { recursive: true }); writeText(path.join(dataDir, "app_links.json"), JSON.stringify(x, null, 1)); }
