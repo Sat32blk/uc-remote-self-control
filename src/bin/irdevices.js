@@ -47,13 +47,6 @@ export function sendirToPronto(s) {
   const hex = (n) => Math.min(0xffff, Math.round(n)).toString(16).toUpperCase().padStart(4, "0");
   return ["0000", hex(4145146 / freq), hex(once), hex(rep), ...v.map(hex)].join(" ");
 }
-/** How long one repeat of a Pronto code takes in ms (its 2nd burst), or 0 when it has none. */
-export function prontoRepeat(code) {
-  const w = String(code).trim().split(/[\s,]+/).map((x) => parseInt(x, 16));
-  if (w.length < 4 || !w[1] || !w[3]) return 0;
-  const unit = w[1] * 0.241246 / 1000, rep = w.slice(4 + w[2] * 2, 4 + w[2] * 2 + w[3] * 2);
-  return Math.round(rep.reduce((a, b) => a + b, 0) * unit);
-}
 /** The carrier of a Pronto code in Hz. */
 export const prontoFreq = (code) => { const w = parseInt(String(code).split(/[\s,]+/)[1], 16); return w ? Math.round(4145146 / w) : 0; };
 
@@ -251,10 +244,6 @@ export function checkDevice(d) {
   return e;
 }
 
-/** The command (on the device's entity) that resyncs a counted volume. */
-export const RESYNC = "VOLUME_RESYNC";
-/** A volume that's counted (up / down, no direct-volume codes). */
-export const hasCountedVolume = (d) => { const m = commandMap(d); return m.abs.length < 2 && !!m.std.volume_down && !!m.std.volume_up; };
 export class IrDevices {
   /** o: { file, getCore, onChange(entityId, attrs), setVar(name, value), log, warn } */
   constructor(o) {
@@ -286,9 +275,7 @@ export class IrDevices {
       this.devices.push(d);
     }
     Object.assign(d, { name: body.name.trim(), kind: body.kind, file: body.file || d.file || "", emitter: body.emitter || null,
-      opts: { turnOnFirst: body.opts?.turnOnFirst !== false, skipSame: !!body.opts?.skipSame, onWait: Math.min(10, Math.max(0, Number(body.opts?.onWait ?? 2))), volStep: Math.min(5, Math.max(0.1, Number(body.opts?.volStep ?? 1))), volMax: Math.min(200, Math.max(1, Math.round(Number(body.opts?.volMax ?? 100)))),
-        volOnPower: !!body.opts?.volOnPower, volAfter: body.opts?.volAfter === "back" ? "back" : body.opts?.volAfter === "" || body.opts?.volAfter == null ? "" : String(Math.max(0, Math.round(Number(body.opts.volAfter) || 0))),
-        volHold: body.opts?.volHold !== false, volHoldRate: Math.min(4, Math.max(0.5, Number(body.opts?.volHoldRate ?? 1))), volGap: Math.min(1000, Math.max(50, Math.round(Number(body.opts?.volGap ?? 150)))) },
+      opts: { turnOnFirst: body.opts?.turnOnFirst !== false, skipSame: !!body.opts?.skipSame, onWait: Math.min(10, Math.max(0, Number(body.opts?.onWait ?? 2))), volStep: Math.min(5, Math.max(0.1, Number(body.opts?.volStep ?? 1))), volMax: Math.min(200, Math.max(1, Math.round(Number(body.opts?.volMax ?? 100)))) },
       cmds: body.cmds.map((c) => ({ key: c.key, name: String(c.name || c.key).slice(0, 60), sc: c.sc, code: c.code.trim().replace(/,/g, " ").toUpperCase(), g: GROUPS.includes(c.g) ? c.g : group(c.key, body.kind), m: c.m || null, on: !!c.on })) });
     this.save(true);
     return d;
@@ -337,7 +324,7 @@ export class IrDevices {
     if (m.v === "input" || m.v === "sound" || m.v === "picture" || (m.v === "volume" && m.to)) { if (v.power == null) v.power = "On"; }
   }
   /** Sends one IR command (by its key) through the device's emitter. */
-  async sendKey(d, key, { test = false, repeat = 0 } = {}) {
+  async sendKey(d, key, { test = false } = {}) {
     const c = d.cmds.find((x) => x.key === key);
     if (!c) throw Object.assign(new Error(`no command ${key}`), { code: 404 });
     if (!d.emitter?.id) throw Object.assign(new Error("Pick where the codes go out (an IR emitter) first."), { code: 409 });
@@ -345,7 +332,6 @@ export class IrDevices {
     if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
     const body = { code: c.code, format: "PRONTO" };
     if (d.emitter.port != null && d.emitter.port !== "") body.port_id = String(d.emitter.port);
-    if (repeat > 0) body.repeat = Math.min(255, Math.round(repeat)); // held: the emitter repeats the code's repeat part
     const t0 = Date.now();
     await core.request("PUT", `/ir/emitters/${encodeURIComponent(d.emitter.id)}/send`, body);
     // how long the remote took to send it (through its emitter); kept for the builder and the log
@@ -354,33 +340,6 @@ export class IrDevices {
     this.o.log?.(`ir devices: ${d.name}: ${c.sc} sent in ${ms} ms`);
     if (!test) { this.apply(d, c); this.save(); this.publish(d); }
     return c;
-  }
-  /**
-   * Volume back in step: Volume down until the device is surely at 0 (held, when the code has a repeat
-   * part, else one press at a time), the count set to 0, then up again to where it was or a set level.
-   */
-  async resyncVolume(id, { after } = {}) {
-    const d = this.dev(id); if (!d) throw Object.assign(new Error("no such device"), { code: 404 });
-    const map = commandMap(d), o = d.opts || {}, v = (d.vals ||= {});
-    if (map.abs.length >= 2) throw Object.assign(new Error("This device sets its volume exactly (direct-volume codes): nothing to resync."), { code: 400 });
-    if (!map.std.volume_down) throw Object.assign(new Error("No Volume down command kept."), { code: 400 });
-    const max = o.volMax || 100, prev = parseFloat(v.volume);
-    const n = Math.min(max, Number.isFinite(prev) ? prev : max) + 5; // (a few extra: the count may be low)
-    const down = d.cmds.find((c) => c.key === map.std.volume_down), wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    const t0 = Date.now(), hold = o.volHold !== false && prontoRepeat(down.code);
-    if (hold) {
-      // one press held for n repeats, then wait while the emitter sends them (+ ½ s for the device)
-      await this.sendKey(d, down.key, { test: true, repeat: n * (o.volHoldRate || 1) });
-      await wait(Math.min(30000, n * (o.volHoldRate || 1) * hold + 500));
-    } else {
-      for (let i = 0; i < n; i++) { await this.sendKey(d, down.key, { test: true }); await wait(o.volGap ?? 150); }
-    }
-    v.volume = "0"; this.save(); this.publish(d);
-    const want = after === undefined ? o.volAfter : after;
-    const to = want === "back" ? (Number.isFinite(prev) ? prev : 0) : Number.isFinite(Number(want)) && want !== "" && want !== null ? Math.max(0, Math.min(max, Math.round(Number(want)))) : 0;
-    if (to > 0 && map.std.volume_up) for (let i = 0; i < to; i++) { await this.sendKey(d, map.std.volume_up); if (i < to - 1) await wait(o.volGap ?? 150); }
-    this.o.log?.(`ir devices: ${d.name}: volume resynced (${hold ? "held" : `${n} presses`}) to 0${to ? `, then up to ${to}` : ""} in ${Math.round((Date.now() - t0) / 100) / 10} s`);
-    return { volume: v.volume, held: !!hold, presses: hold ? 0 : n };
   }
   /** Sends a command found by a test: a key, its simple command name, or the remote's standard command. */
   async send(id, key, opts) { const d = this.dev(id); if (!d) throw Object.assign(new Error("no such device"), { code: 404 }); return this.sendKey(d, key, opts); }
@@ -421,19 +380,14 @@ export class IrDevices {
         await go(best.key); return 200;
       }
       if (cmd === "on" || cmd === "off") {
-        const wasOff = v.power !== "On";
-        if (map.std[cmd]) { if (!skip(map.std[cmd])) await go(map.std[cmd]); }
-        else if (map.std.toggle) { if ((cmd === "on") !== (v.power === "On")) await go(map.std.toggle); }
-        else return 400;
-        // volume back in step when it comes on (an option): after the wait for it to start
-        if (cmd === "on" && wasOff && d.opts?.volOnPower && hasCountedVolume(d)) { await wait(Math.max(2, d.opts?.onWait ?? 2)); await this.resyncVolume(d.id); }
-        return 200;
+        if (map.std[cmd]) { if (!skip(map.std[cmd])) await go(map.std[cmd]); return 200; }
+        if (map.std.toggle) { if ((cmd === "on") !== (v.power === "On")) await go(map.std.toggle); return 200; }
+        return 400;
       }
       if (cmd === "toggle") {
         if (map.std.toggle) { await go(map.std.toggle); return 200; }
         const k = v.power === "On" ? map.std.off : map.std.on; if (!k) return 400; await go(k); return 200;
       }
-      if (cmd === RESYNC) { await this.resyncVolume(d.id); return 200; }
       if (map.std[cmd]) { await go(map.std[cmd]); return 200; }
       const c = kept.find((x) => x.sc === String(cmdId));
       if (c) { await go(c.key); return 200; }

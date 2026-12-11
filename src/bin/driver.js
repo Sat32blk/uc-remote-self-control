@@ -30,7 +30,7 @@ import { Displays, validateDisplays } from "./displays.js";
 import { AutoWidgets, validateAutoWidgets, MEDIA_FEATURES } from "./autowidgets.js";
 import { SmartLayouts, validateLayouts } from "./layouts.js";
 import { AndroidApps, AA_FEATURES } from "./androidapps.js";
-import { IrDevices, draftFromFile, features as irFeatures, commandMap as irCommandMap, RESYNC as IR_RESYNC, hasCountedVolume } from "./irdevices.js";
+import { IrDevices, draftFromFile, features as irFeatures, commandMap as irCommandMap } from "./irdevices.js";
 import { readJson, writeText, readText, exists as fileExists, remove as removeFile } from "./safefile.js";
 import { pctTo255, toPct, hsToRgb, rgbToHs, settingsTables } from "./settings.js";
 import { PIN_PAGE, rulesPage, prettyRules } from "./setup-pages.js";
@@ -718,7 +718,6 @@ function buildIrEntities() {
       return st === 200 ? uc.StatusCodes.Ok : st === 404 ? uc.StatusCodes.NotFound : st === 400 ? uc.StatusCodes.BadRequest : uc.StatusCodes.ServiceUnavailable;
     };
     const simple = d.cmds.filter((c) => c.on).map((c) => c.sc);
-    if (hasCountedVolume(d)) simple.push(IR_RESYNC); // (volume down to 0 and count again: see irdevices.js)
     const cls = d.kind === "tv" ? "tv" : d.kind === "receiver" ? "receiver" : "set_top_box";
     irEntities[id] = new uc.MediaPlayer(id, { en: d.name }, { features: irFeatures(d), area: AREA_IR, deviceClass: cls, attributes: irDevices.attrs(d), options: { simple_commands: simple }, cmdHandler: handler });
   }
@@ -776,7 +775,6 @@ const irApi = {
   },
   send: async (b) => { await irDevices.send(b.id, b.key); return irDevices.view(b.id); },
   set: (b) => { irDevices.setValue(b.id, b.v, b.to); return irDevices.view(b.id); },
-  resync: async (b) => { const r = await irDevices.resyncVolume(b.id, b.after === undefined ? {} : { after: b.after }); return { ...r, device: irDevices.view(b.id) }; },
   usage: async (b) => {
     const d = irDevices.dev(b.id);
     if (!d) throw Object.assign(new Error("no such device"), { code: 404 });

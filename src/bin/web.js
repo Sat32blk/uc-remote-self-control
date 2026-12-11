@@ -614,7 +614,7 @@ export function startWebServer({ androidApi, irApi = null, remotePagePath = null
       if (!irApi) return send(res, 404, { error: "IR devices aren't in this build." });
       send(res, 200, irApi.view());
     },
-    ...Object.fromEntries(["emitters", "parse", "save", "remove", "test", "send", "set", "resync", "usage", "publish"].map((k) => [`POST /api/ir/${k}`, async (req, res) => {
+    ...Object.fromEntries(["emitters", "parse", "save", "remove", "test", "send", "set", "usage", "publish"].map((k) => [`POST /api/ir/${k}`, async (req, res) => {
       if (!irApi) return send(res, 404, { error: "IR devices aren't in this build." });
       const body = await readJson(req, 4 * 1024 * 1024); // (a code file or a device with hundreds of codes)
       try { send(res, 200, (await irApi[k](body)) ?? { ok: true }); }

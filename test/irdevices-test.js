@@ -110,18 +110,6 @@ await ir.command(tv.id, "volume", { volume: 25 });
 ok(tv.vals.volume === "25" && sent.length === 5 && sent.every((x) => x.b.code === tv.cmds.find((c) => c.key === "VOLUME UP").code), "slider to 25 %: four more presses up");
 ir.setValue(tv.id, "volume", "0"); await ir.command(tv.id, "volume_down");
 ok(tv.vals.volume === "0", "never below 0");
-// back in step: down to 0, then (an option) up again
-tv.opts.volHold = false; tv.opts.volGap = 50; ir.setValue(tv.id, "volume", "12"); sent.length = 0;
-let rs = await ir.resyncVolume(tv.id, { after: "back" });
-const downs = sent.filter((x) => x.b.code === tv.cmds.find((c) => c.key === "VOLUME DOWN").code).length, ups = sent.filter((x) => x.b.code === tv.cmds.find((c) => c.key === "VOLUME UP").code).length;
-ok(rs.presses === 17 && downs === 17 && ups === 12 && tv.vals.volume === "12", `resync by presses: 17 down (12 + 5 extra), then 12 up back to where it was (${downs} / ${ups})`);
-tv.opts.volHold = true; ir.setValue(tv.id, "volume", "0"); sent.length = 0;
-rs = await ir.resyncVolume(tv.id, { after: "" });
-ok(rs.held && sent.length === 1 && sent[0].b.repeat === 5 && tv.vals.volume === "0", "resync held: one Volume down repeated, count 0");
-ok((await ir.command(tv.id, "VOLUME_RESYNC")) === 200 && tv.vals.volume === "0", "VOLUME_RESYNC from the remote");
-tv.opts.volOnPower = true; tv.opts.onWait = 0; tv.opts.volAfter = "20"; tv.vals.power = "Off"; tv.opts.volHold = false; ir.setValue(tv.id, "volume", "3"); sent.length = 0;
-await ir.command(tv.id, "media_player.on");
-ok(tv.vals.power === "On" && tv.vals.volume === "20" && sent[0].b.code === tv.cmds.find((c) => c.key === "POWER ON").code, "turned on: power, then volume resynced and set to 20");
 ir.remove(tv.id);
 
 const ir2 = new IrDevices({ file: path.join(dir, "ir.json"), getCore: () => core, prefix: "self_control.main." });
