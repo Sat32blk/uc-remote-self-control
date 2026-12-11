@@ -81,6 +81,26 @@ export function meaning(n, kind) {
 export const VALUES = {
   power: "Power", input: "Input", volume: "Volume", mute: "Mute", sound: "Sound mode", picture: "Picture mode", eco: "Eco mode", sleep: "Sleep timer"
 };
+/**
+ * Values with a range, raised and lowered one press at a time (volume without direct codes, bass, treble,
+ * a speaker level…): { id: { name, min, max, step } }. A count stops at the bottom and the top of its range,
+ * so lowering until the device shows its lowest puts it back in step; from unknown, a lower starts at the bottom.
+ */
+export const RANGE_DEFAULTS = [
+  [/^BASS|^TREBLE/, { min: -6, max: 6, step: 1 }],
+  [/^(LEVEL|CHANNEL LEVEL)\b/, { min: -12, max: 12, step: 0.5 }],
+  [/^(BRIGHTNESS|CONTRAST|BACKLIGHT|SHARPNESS|COLOR|COLOUR)/, { min: 0, max: 50, step: 1 }]
+];
+const NOT_A_RANGE = /^(CURSOR|CHANNEL|PAGE|PRESET|TUNE|SKIP|TRACK|IPOD|USB|TUNER|MENU|ZOOM|SCROLL|INPUT)\b|PRESET|PAGE|CURSOR/;
+export const rangeId = (name) => String(name).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "level";
+/** The range of a counted value (volume falls back to its old options: 0 to volMax, volStep a press). */
+export function rangeOf(d, v) {
+  const r = d.ranges?.[v];
+  if (r) return r;
+  if (v === "volume") return { name: "Volume", min: 0, max: d.opts?.volMax || 100, step: d.opts?.volStep || 1 };
+  return null;
+}
+const clampTo = (r, x) => Math.max(r.min, Math.min(r.max, Math.round(x * 100) / 100));
 export const GROUPS = ["Power", "Inputs", "Volume", "Sound modes", "Picture modes", "Navigation", "Playback", "Digits", "Colors", "Other", "Rarely used"];
 export function group(n, kind, m = meaning(n, kind)) {
   const N = String(n).toUpperCase();
@@ -165,7 +185,18 @@ export function draftFromFile(text, file = "") {
     const m = meaning(c.key, kind), g = group(c.key, kind, m);
     return { key: c.key, name: tc(c.key), sc: simpleName(c.key, used), code: c.code, g, m, on: g !== "Rarely used" && !/ALTERNATE|SECOND PRESS/i.test(c.key), same: byCode.get(c.code).filter((k) => k !== c.key).slice(0, 3) };
   });
-  return { name: nameFromFile(file), kind, file: String(file || "").replace(/^.*[\\/]/, "").replace(/^[0-9a-f]{8}-/i, "").slice(0, 80), cmds, stats: { ...p.stats, same: cmds.filter((c) => c.same.length).length }, problems: p.problems };
+  // "<X> UP" and "<X> DOWN" both there (and not a cursor, channel, preset…): a value with a range
+  const ranges = {}, upper = new Map(cmds.map((c) => [c.key.toUpperCase(), c]));
+  for (const c of cmds) {
+    const m = /^(.+) UP$/.exec(c.key.toUpperCase());
+    if (!m || c.m || NOT_A_RANGE.test(m[1]) || m[1] === "VOLUME") continue;
+    const down = upper.get(`${m[1]} DOWN`); if (!down || down.m) continue;
+    let id = rangeId(m[1]); if (VALUES[id] || ranges[id]) id = `${id}_2`;
+    ranges[id] = { name: tc(m[1]).slice(0, 30), ...(RANGE_DEFAULTS.find(([re]) => re.test(m[1]))?.[1] || { min: 0, max: 100, step: 1 }) };
+    c.m = { v: id, step: 1 }; down.m = { v: id, step: -1 };
+  }
+  if (cmds.some((c) => c.m?.v === "volume" && c.m.step) && !cmds.some((c) => c.m?.v === "volume" && c.m.to)) ranges.volume = { name: "Volume", min: 0, max: 100, step: 1 };
+  return { name: nameFromFile(file), kind, file: String(file || "").replace(/^.*[\\/]/, "").replace(/^[0-9a-f]{8}-/i, "").slice(0, 80), cmds, ranges, stats: { ...p.stats, same: cmds.filter((c) => c.same.length).length }, problems: p.problems };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -216,7 +247,7 @@ export function features(d) {
 // Devices
 // ---------------------------------------------------------------------------------------------
 const slug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "ir";
-const clean = (d) => ({ id: d.id, name: d.name, kind: d.kind, file: d.file || "", emitter: d.emitter || null, added: !!d.added, opts: d.opts, vals: d.vals,
+const clean = (d) => ({ id: d.id, name: d.name, kind: d.kind, file: d.file || "", emitter: d.emitter || null, added: !!d.added, opts: d.opts, vals: d.vals, ranges: d.ranges || {},
   cmds: d.cmds.map(({ key, name, sc, code, g, m, on }) => ({ key, name, sc, code, g, m: m || null, on: !!on })) });
 
 /** Checks a device sent by the builder; returns the problems. */
@@ -237,8 +268,16 @@ export function checkDevice(d) {
         else if (sc.has(c.sc)) e.push(`${c.key}: the name on the remote "${c.sc}" is used twice`);
         else sc.add(c.sc);
       }
-      if (c.m != null && (typeof c.m !== "object" || !VALUES[c.m.v] || (c.m.to == null && !c.m.flip && !c.m.step))) e.push(`${c.key}: what it sets isn't understood`);
+      if (c.m != null && (typeof c.m !== "object" || !(VALUES[c.m.v] || d.ranges?.[c.m.v]) || (c.m.to == null && !c.m.flip && !c.m.step))) e.push(`${c.key}: what it sets isn't understood`);
     });
+  }
+  if (d.ranges != null) {
+    if (typeof d.ranges !== "object" || Array.isArray(d.ranges) || Object.keys(d.ranges).length > 40) e.push("ranges: at most 40");
+    else for (const [id, r] of Object.entries(d.ranges)) {
+      if (!/^[a-z][a-z0-9_]{0,29}$/.test(id) || (VALUES[id] && id !== "volume")) e.push(`range ${id}: a name of a-z, 0-9 and _`);
+      else if (!r || typeof r.name !== "string" || !r.name.trim() || r.name.length > 30) e.push(`range ${id}: a name of 1–30 characters`);
+      else if (![r.min, r.max, r.step].every(Number.isFinite) || r.min >= r.max || r.step <= 0 || r.step > r.max - r.min) e.push(`${r.name}: lowest below highest, and a step that fits`);
+    }
   }
   if (d.emitter != null && (typeof d.emitter !== "object" || typeof d.emitter.id !== "string" || !d.emitter.id)) e.push("emitter: pick where the codes go out");
   return e;
@@ -274,7 +313,10 @@ export class IrDevices {
       d = { id, added: false, vals: { power: "Off", mute: "Off" }, opts: {} };
       this.devices.push(d);
     }
-    Object.assign(d, { name: body.name.trim(), kind: body.kind, file: body.file || d.file || "", emitter: body.emitter || null,
+    const ranges = {};
+    for (const [id, r] of Object.entries(body.ranges || {})) ranges[id] = { name: r.name.trim(), min: Number(r.min), max: Number(r.max), step: Number(r.step) };
+    // values that no longer have a range or a command are dropped
+    Object.assign(d, { ranges, name: body.name.trim(), kind: body.kind, file: body.file || d.file || "", emitter: body.emitter || null,
       opts: { turnOnFirst: body.opts?.turnOnFirst !== false, skipSame: !!body.opts?.skipSame, onWait: Math.min(10, Math.max(0, Number(body.opts?.onWait ?? 2))), volStep: Math.min(5, Math.max(0.1, Number(body.opts?.volStep ?? 1))), volMax: Math.min(200, Math.max(1, Math.round(Number(body.opts?.volMax ?? 100)))) },
       cmds: body.cmds.map((c) => ({ key: c.key, name: String(c.name || c.key).slice(0, 60), sc: c.sc, code: c.code.trim().replace(/,/g, " ").toUpperCase(), g: GROUPS.includes(c.g) ? c.g : group(c.key, body.kind), m: c.m || null, on: !!c.on })) });
     this.save(true);
@@ -291,20 +333,22 @@ export class IrDevices {
     if ((v.mute === "On" || v.mute === "Off") && d.cmds.some((c) => c.on && c.m?.v === "mute")) a.muted = v.mute === "On";
     const db = parseFloat(v.volume);
     if (abs.length >= 2 && Number.isFinite(db)) { const lo = abs[0].db, hi = abs[abs.length - 1].db; a.volume = Math.round(Math.max(0, Math.min(100, ((db - lo) / (hi - lo || 1)) * 100))); }
-    else if (abs.length < 2 && Number.isFinite(db)) a.volume = Math.round(Math.max(0, Math.min(100, (db / (d.opts?.volMax || 100)) * 100))); // counted: the TV's own number on its scale
+    else if (abs.length < 2 && Number.isFinite(db)) { const r = rangeOf(d, "volume"); a.volume = Math.round(Math.max(0, Math.min(100, ((db - r.min) / (r.max - r.min || 1)) * 100))); } // counted: on its range
     return a;
   }
   /** Memory value names: "<device>_<value>" (e.g. marantz_sr5011_input). */
   varName(d, v) { return `${d.id}_${v}`; }
   publish(d) {
     try { this.o.onChange?.(this.entityId(d), this.attrs(d)); } catch {}
-    for (const v of Object.keys(VALUES)) if (d.vals?.[v] != null) { try { this.o.setVar?.(this.varName(d, v), String(d.vals[v])); } catch {} }
+    for (const [v, x] of Object.entries(d.vals || {})) if (x != null && (VALUES[v] || d.ranges?.[v])) { try { this.o.setVar?.(this.varName(d, v), String(x)); } catch {} }
   }
   /** Sets a value by hand (nothing is sent): "correct it". */
   setValue(id, v, to) {
     const d = this.dev(id);
     if (!d) throw Object.assign(new Error("no such device"), { code: 404 });
-    if (!VALUES[v]) throw Object.assign(new Error("no such value"), { code: 400 });
+    if (!VALUES[v] && !d.ranges?.[v]) throw Object.assign(new Error("no such value"), { code: 400 });
+    const r = d.ranges?.[v] || (v === "volume" && commandMap(d).abs.length < 2 ? rangeOf(d, v) : null);
+    if (r && to != null && to !== "" && to !== "Unknown") { const n = parseFloat(to); if (!Number.isFinite(n)) throw Object.assign(new Error(`${r.name}: a number from ${r.min} to ${r.max}`), { code: 400 }); to = String(clampTo(r, n)); }
     d.vals = { ...(d.vals || {}), [v]: to == null || to === "" || to === "Unknown" ? null : String(to).slice(0, 40) };
     this.save(); this.publish(d);
     return d.vals;
@@ -318,11 +362,16 @@ export class IrDevices {
     else if (m.step) {
       const cur = parseFloat(v.volume);
       const abs = commandMap(d).abs.length >= 2;
-      const max = d.opts?.volMax || 100;
-      // counted: stops at 0 and at the top, so lowering until the device shows 0 puts it back in step
-      // (from unknown, Volume down starts the count at 0); each press counts "volStep"
-      if (Number.isFinite(cur)) v.volume = abs ? `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB` : String(Math.max(0, Math.min(max, Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10)));
-      else if (!abs && m.step < 0) v.volume = "0";
+      if (m.v === "volume" && abs) { if (Number.isFinite(cur)) v.volume = `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB`; }
+      else {
+        // a counted value: stops at the bottom and the top of its range, so lowering until the device shows its
+        // lowest puts it back in step; from unknown, a lower starts at the bottom (a raise needs a known start)
+        const r = rangeOf(d, m.v), now = parseFloat(v[m.v]);
+        if (r) {
+          if (Number.isFinite(now)) v[m.v] = String(clampTo(r, now + m.step * r.step));
+          else if (m.step < 0) v[m.v] = String(r.min);
+        }
+      }
     }
     if (m.v === "input" || m.v === "sound" || m.v === "picture" || (m.v === "volume" && m.to)) { if (v.power == null) v.power = "On"; }
   }
@@ -369,10 +418,10 @@ export class IrDevices {
       }
       if (cmd === "volume" && map.abs.length < 2) {
         // counted: press up / down the difference (needs the count to be known; at most 25 presses)
-        const cur = parseFloat(v.volume), max = d.opts?.volMax || 100;
+        const cur = parseFloat(v.volume), r = rangeOf(d, "volume");
         if (!Number.isFinite(cur) || !map.std.volume_up || !map.std.volume_down) return 400;
-        const want = Math.round((Math.max(0, Math.min(100, Number(params.volume) || 0)) / 100) * max);
-        let n = Math.max(-25, Math.min(25, want - cur));
+        const want = r.min + (Math.max(0, Math.min(100, Number(params.volume) || 0)) / 100) * (r.max - r.min);
+        let n = Math.max(-25, Math.min(25, Math.round((want - cur) / r.step)));
         while (n !== 0) { await go(n > 0 ? map.std.volume_up : map.std.volume_down); n += n > 0 ? -1 : 1; if (n) await wait(0.12); }
         return 200;
       }

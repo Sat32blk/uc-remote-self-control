@@ -3763,9 +3763,9 @@ function irImport(file) {
   rd.readAsText(file);
 }
 const irUsedOf = (key) => (IR.sel && IR.used[IR.sel] ? IR.used[IR.sel][key] || [] : []);
-function irMeaningText(m) {
+function irMeaningText(m, d = IR.draft) {
   if (!m) return "just sends it";
-  const V = IR_VALUES[m.v] || m.v;
+  const V = d?.ranges?.[m.v]?.name || IR_VALUES[m.v] || m.v;
   if (m.flip) return `${V}: flips`;
   if (m.step) return `${V} ${m.step > 0 ? "+1 step" : "−1 step"}`;
   return `${V} = ${m.to}`;
@@ -3773,7 +3773,8 @@ function irMeaningText(m) {
 function irMeaningEditor(c) {
   const val = !c.m ? "" : c.m.flip ? `${c.m.v}:flip` : c.m.step ? `${c.m.v}:${c.m.step > 0 ? "+1" : "-1"}` : ["power", "mute"].includes(c.m.v) && ["On", "Off"].includes(c.m.to) ? `${c.m.v}:${c.m.to}` : `${c.m.v}=`;
   const opts = [["", "just sends it"], ["power:On", "Power = On"], ["power:Off", "Power = Off"], ["power:flip", "Power: flips"], ["mute:On", "Mute = On"], ["mute:Off", "Mute = Off"], ["mute:flip", "Mute: flips"],
-    ["volume:+1", "Volume +1 step"], ["volume:-1", "Volume −1 step"], ["volume=", "Volume = … dB"], ["input=", "Input = …"], ["sound=", "Sound mode = …"], ["picture=", "Picture mode = …"], ["eco=", "Eco mode = …"], ["sleep=", "Sleep timer = …"]];
+    ["volume:+1", "Volume +1 step"], ["volume:-1", "Volume −1 step"], ["volume=", "Volume = … dB"], ["input=", "Input = …"], ["sound=", "Sound mode = …"], ["picture=", "Picture mode = …"], ["eco=", "Eco mode = …"], ["sleep=", "Sleep timer = …"],
+    ...Object.entries(IR.draft?.ranges || {}).filter(([k]) => k !== "volume").flatMap(([k, r]) => [[`${k}:+1`, `${r.name} +1 step`], [`${k}:-1`, `${r.name} −1 step`], [`${k}=`, `${r.name} = …`]])];
   const txtIn = el("input", { type: "text", value: c.m?.to && val.endsWith("=") ? c.m.to : "", maxlength: "40", style: "width:120px", placeholder: "value", on: { change: (e) => { if (c.m) c.m.to = e.target.value.trim() || c.m.to; } } });
   const sel = el("select", { "aria-label": "What it sets", on: { change: (e) => {
     const x = e.target.value;
@@ -3842,7 +3843,7 @@ async function irSendNow(d, c) {
   if (saved && sc && saved.emitter?.id === d.emitter?.id && saved.emitter?.port === d.emitter?.port) {
     const r = await irApi("/send", { id: saved.id, key: c.key });
     const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; d.vals = r.vals;
-    const changed = c.m ? ` ${IR_VALUES[c.m.v]} is now ${r.vals?.[c.m.v] ?? "unknown"}.` : "";
+    const changed = c.m ? ` ${irName(d, c.m.v)} is now ${r.vals?.[c.m.v] ?? "unknown"}.` : "";
     irSay(`${c.name} sent in ${r.timing?.ms ?? "?"} ms.${changed}`);
   } else {
     const t0 = performance.now();
@@ -3902,45 +3903,76 @@ function irTabCmds(d) {
   }
   return el("div", {}, ...out);
 }
+const irName = (d, k) => d.ranges?.[k]?.name || IR_VALUES[k] || k;
+const irRangeId = (name) => String(name).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "level";
 function irTabVals(d, vals, saved) {
-  const cards = Object.entries(vals).sort((a, b) => Object.keys(IR_VALUES).indexOf(a[0]) - Object.keys(IR_VALUES).indexOf(b[0])).map(([k, cmds]) => {
-    const discrete = cmds.filter((c) => c.m.to != null), flip = cmds.some((c) => c.m.flip), abs = k === "volume" && discrete.length >= 2, rel = cmds.some((c) => c.m.step);
-    let how, cls;
-    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: each up / down press counts; it stops at 0, so lowering to 0 puts it back in step. Using the original remote puts it out of step."; cls = abs ? "ok" : "warn"; }
-    else if (discrete.length >= 2 || (discrete.length && !["power", "mute"].includes(k))) { how = `Reliable: ${discrete.length} discrete command${discrete.length > 1 ? "s" : ""}${flip ? " (a toggle too)" : ""}.`; cls = "ok"; }
-    else { how = "Toggle only: if someone uses the original remote the guess goes wrong. Correct it here, or prefer discrete codes."; cls = "warn"; }
-    const options = [...new Set(discrete.map((c) => c.m.to))];
-    const cur = saved?.vals?.[k] ?? null;
-    const choices = options.length ? options : ["On", "Off"];
-    const sel = el("select", { disabled: !saved, on: { change: (e) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: k, to: e.target.value }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(`${IR_VALUES[k]} set to ${e.target.value} (nothing was sent).`); }) } },
-      el("option", { value: "" }, "Unknown"), (cur && !choices.includes(cur) ? [cur, ...choices] : choices).map((o) => el("option", { selected: o === cur }, o)));
-    let ctl = sel;
-    if (k === "volume") {
-      // a number: dB when the device has direct-volume codes, otherwise the device's own volume number
-      const max = d.opts?.volMax || 100, n = cur == null ? "" : String(parseFloat(cur));
-      const box = el("input", { type: "number", step: abs ? "0.5" : "1", min: abs ? "-99" : "0", max: abs ? "20" : String(max), value: n, placeholder: "unknown", style: "width:90px", disabled: !saved, "aria-label": "Volume now" });
-      const setTo = (to) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: "volume", to }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(to ? `Volume set to ${to} (nothing was sent).` : "Volume set to unknown."); });
-      ctl = el("span", { class: "row", style: "gap:6px;align-items:center" }, box, el("span", { class: "hint" }, abs ? "dB" : `of ${max}`),
-        el("button", { class: "btn small", type: "button", disabled: !saved, on: { click: () => { const x = box.value.trim(); setTo(x === "" ? "" : abs ? `${Number(x)} dB` : String(Math.round(Number(x)))); } } }, "Set"));
+  d.ranges ||= {};
+  const absVol = (vals.volume || []).filter((c) => c.m.to != null).length >= 2;
+  // a counted volume always has a range (older devices: from their volume options)
+  if (vals.volume && !absVol && !d.ranges.volume) d.ranges.volume = { name: "Volume", min: 0, max: d.opts?.volMax || 100, step: d.opts?.volStep || 1 };
+  const keys = [...new Set([...Object.keys(vals), ...Object.keys(d.ranges).filter((k) => !(k === "volume" && absVol))])];
+  const order = (k) => { const i = Object.keys(IR_VALUES).indexOf(k); return i < 0 ? 100 : i; };
+  const setVal = (k, to) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: k, to }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(to === "" ? `${irName(d, k)} set to unknown.` : `${irName(d, k)} set to ${r.vals?.[k] ?? to} (nothing was sent).`); });
+  const cards = keys.sort((a, b) => order(a) - order(b)).map((k) => {
+    const cmds = vals[k] || [], discrete = cmds.filter((c) => c.m.to != null), flip = cmds.some((c) => c.m.flip), rel = cmds.some((c) => c.m.step);
+    const r = d.ranges[k] && !(k === "volume" && absVol) ? d.ranges[k] : null;
+    const cur = saved?.vals?.[k] ?? null, savedRange = saved?.ranges?.[k];
+    let how, cls, ctl;
+    if (r) {
+      // a value with a range: a number box, and the range itself
+      how = rel ? `Counted: each up / down press moves it ${r.step}; it stops at ${r.min} and ${r.max}, so lowering until the device shows ${r.min} puts it back in step.` : "No command raises or lowers it yet: on the Commands tab, give one \"+1 step\" and one \"−1 step\".";
+      cls = rel ? "warn" : "";
+      const box = el("input", { type: "number", step: String(r.step), min: String(r.min), max: String(r.max), value: cur == null ? "" : String(parseFloat(cur)), placeholder: "unknown", style: "width:90px", disabled: !saved, "aria-label": `${r.name} now` });
+      ctl = el("span", { class: "row", style: "gap:6px;align-items:center" }, box, el("span", { class: "hint" }, `${r.min} to ${r.max}`),
+        el("button", { class: "btn small", type: "button", disabled: !saved || !savedRange, title: savedRange ? "" : "Save first", on: { click: () => setVal(k, box.value.trim()) } }, "Set"));
+    } else if (k === "volume") {
+      how = `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.`; cls = "ok";
+      const box = el("input", { type: "number", step: "0.5", min: "-99", max: "20", value: cur == null ? "" : String(parseFloat(cur)), placeholder: "unknown", style: "width:90px", disabled: !saved, "aria-label": "Volume now" });
+      ctl = el("span", { class: "row", style: "gap:6px;align-items:center" }, box, el("span", { class: "hint" }, "dB"),
+        el("button", { class: "btn small", type: "button", disabled: !saved, on: { click: () => { const x = box.value.trim(); setVal("volume", x === "" ? "" : `${Number(x)} dB`); } } }, "Set"));
+    } else {
+      if (discrete.length >= 2 || (discrete.length && !["power", "mute"].includes(k))) { how = `Reliable: ${discrete.length} discrete command${discrete.length > 1 ? "s" : ""}${flip ? " (a toggle too)" : ""}.`; cls = "ok"; }
+      else { how = "Toggle only: if someone uses the original remote the guess goes wrong. Correct it here, or prefer discrete codes."; cls = "warn"; }
+      const options = [...new Set(discrete.map((c) => c.m.to))], choices = options.length ? options : ["On", "Off"];
+      ctl = el("select", { disabled: !saved, on: { change: (e) => setVal(k, e.target.value) } },
+        el("option", { value: "" }, "Unknown"), (cur && !choices.includes(cur) ? [cur, ...choices] : choices).map((o) => el("option", { selected: o === cur }, o)));
     }
+    const options = [...new Set(discrete.map((c) => c.m.to))];
+    const num = (label, key) => el("label", { class: "row", style: "gap:4px;align-items:center" }, el("span", { class: "hint" }, label),
+      el("input", { type: "number", value: String(r[key]), step: key === "step" ? "0.1" : "0.5", style: "width:70px", "aria-label": `${r.name} ${label}`, on: { change: (e) => { const x = Number(e.target.value); if (Number.isFinite(x)) r[key] = x; } } }));
     return el("div", { class: "ir-val" },
-      el("h4", {}, IR_VALUES[k], el("code", {}, `${saved?.id || "…"}_${k}`)),
-      k === "volume" && !abs ? el("div", { class: "hint", style: "font-size:12.5px" }, "Out of step? Lower the volume until the device and this both show 0; Volume up then counts from there. Or type what the device shows.") : "",
-      el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0" }, el("span", { class: "hint" }, "Now (guess):"), ctl, saved ? el("span", { class: "hint" }, "← correct it") : el("span", { class: "hint" }, "(after saving)")),
+      el("h4", {}, r && k !== "volume" ? el("input", { type: "text", value: r.name, maxlength: "30", class: "ir-nm", style: "width:170px;font-weight:600;font-size:15px", "aria-label": "Name of the value", on: { change: (e) => { r.name = e.target.value.trim() || r.name; } } }) : irName(d, k), el("code", {}, `${saved?.id || "…"}_${k}`)),
+      el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap" }, el("span", { class: "hint" }, "Now (guess):"), ctl, ctl.tagName === "SELECT" ? el("span", { class: "hint" }, saved ? "← correct it" : "(after saving)") : ""),
       el("div", { class: "ir-how " + cls }, how),
+      r ? el("div", { class: "row", style: "gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap" }, num("lowest", "min"), num("highest", "max"), num("each press", "step"),
+        k !== "volume" && !cmds.length ? el("button", { class: "btn small danger", type: "button", on: { click: () => { delete d.ranges[k]; renderDevices(); } } }, "Remove") : "") : "",
       options.length > 1 && k !== "volume" ? el("div", { class: "ir-opts" }, options.slice(0, 24).map((o) => el("span", { class: "ir-chip" }, o)), options.length > 24 ? el("span", { class: "ir-chip" }, `+${options.length - 24}`) : "") : "");
   });
+  // a new value with a range (bass, treble, a speaker level…)
+  const nName = el("input", { type: "text", placeholder: "e.g. Bass", maxlength: "30", style: "width:150px", "aria-label": "New value name" });
+  const nMin = el("input", { type: "number", value: "0", step: "0.5", style: "width:70px", "aria-label": "New value lowest" }), nMax = el("input", { type: "number", value: "100", step: "0.5", style: "width:70px", "aria-label": "New value highest" }), nStep = el("input", { type: "number", value: "1", step: "0.1", style: "width:70px", "aria-label": "New value step" });
+  const add = el("div", { class: "ir-val", style: "margin-top:10px" },
+    el("h4", {}, "＋ A value with a range"),
+    el("p", { class: "hint", style: "margin:4px 0 8px" }, "For something raised and lowered a press at a time: bass, treble, a speaker level, brightness… It counts each press, stops at the lowest and the highest, so lowering until the device shows its lowest puts it back in step. Then, on the Commands tab, give its up command \"+1 step\" and its down command \"−1 step\"."),
+    el("div", { class: "row", style: "gap:8px;align-items:center;flex-wrap:wrap" }, nName, el("span", { class: "hint" }, "from"), nMin, el("span", { class: "hint" }, "to"), nMax, el("span", { class: "hint" }, "each press"), nStep,
+      el("button", { class: "btn small", type: "button", on: { click: () => {
+        const name = nName.value.trim(), min = Number(nMin.value), max = Number(nMax.value), step = Number(nStep.value);
+        if (!name) { irSay("Give the value a name.", true); renderDevices(); return; }
+        if (!(min < max) || !(step > 0)) { irSay("The lowest must be below the highest, and each press more than 0.", true); renderDevices(); return; }
+        let id = irRangeId(name), n = 2; while (d.ranges[id] || (IR_VALUES[id] && id !== "volume")) id = `${irRangeId(name).slice(0, 27)}_${n++}`;
+        d.ranges[id] = { name, min, max, step }; irSay(`${name} added: now give its up and down commands "+1 step" and "−1 step", and save.`); renderDevices();
+      } } }, "Add")));
   const o = (d.opts ||= {});
   const chk = (k, def, label, hint) => { const b = el("input", { type: "checkbox", on: { change: (e) => { o[k] = e.target.checked; } } }); b.checked = o[k] ?? def; return el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin:6px 0" }, b, el("span", {}, el("b", {}, label), " ", el("span", { class: "hint" }, hint))); };
   return el("div", {},
     el("p", { class: "hint", style: "margin:0 0 10px" }, "IR is one-way: the device never says what it's doing. These are the integration's best guess, updated by every command sent through this device. Triggers, Smart Controls and Smart Layouts use them like any other device's values (power, input, volume, mute and sound mode on the device itself; every value also as a memory value named as shown)."),
     cards.length ? el("div", { class: "ir-vals" }, cards) : el("p", { class: "hint" }, "No command says anything about the device yet: give some a meaning on the Commands tab."),
+    add,
     el("h3", { style: "margin:16px 0 4px;font-size:15px" }, "Smarter sending"),
     chk("turnOnFirst", true, "Turn it on first.", "Picking an input or sound mode while the guess says off sends Power on first, waits, then the input."),
     el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0 6px 26px" }, el("span", { class: "hint" }, "Wait after Power on"), el("input", { type: "number", min: "0", max: "10", step: "0.5", value: String(o.onWait ?? 2), style: "width:70px", on: { change: (e) => { o.onWait = Number(e.target.value) || 0; } } }), el("span", { class: "hint" }, "s")),
     chk("skipSame", false, "Skip what's already set.", "A discrete command for what the guess already says isn't sent again. Off by default: sending it again is harmless and fixes a wrong guess."),
-    vals.volume && !vals.volume.some((c) => c.m.to != null) ? el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "The device's volume goes from 0 to"), el("input", { type: "number", min: "1", max: "200", step: "1", value: String(o.volMax ?? 100), style: "width:70px", on: { change: (e) => { o.volMax = Number(e.target.value) || 100; } } }), el("span", { class: "hint" }, "(for the remote's volume slider; save to use it)")) : "",
-    el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, vals.volume && !vals.volume.some((c) => c.m.to != null) ? "Each Volume up / down press counts" : "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, vals.volume && !vals.volume.some((c) => c.m.to != null) ? "" : "dB")),
+    absVol ? el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, "dB")) : "",
     el("p", { class: "warn", style: "margin-top:10px" }, "Prefer discrete codes (Power on / Power off, one per input) in activities and Smart Controls: a toggle sent when the guess is wrong turns the device the wrong way."));
 }
 function irTabRemote(d, vals, saved) {

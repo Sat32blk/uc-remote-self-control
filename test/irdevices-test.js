@@ -116,10 +116,27 @@ await ir.command(tv.id, "volume_up");
 ok(tv.vals.volume === "1", "lowered past 0 (count was off), then up: counts from 1 again");
 ir.setValue(tv.id, "volume", ""); await ir.command(tv.id, "volume_down");
 ok(tv.vals.volume === "0", "unknown, then Volume down: the count starts at 0");
-tv.opts.volStep = 2; await ir.command(tv.id, "volume_up");
+tv.ranges.volume.step = 2; await ir.command(tv.id, "volume_up");
 ok(tv.vals.volume === "2", "each press can count more than one (2)");
-tv.opts.volStep = 1;
+tv.ranges.volume.step = 1;
 ir.remove(tv.id);
+
+// ranges from UP / DOWN pairs: bass, treble, a speaker level (not cursors, channels or presets)
+const avr = draftFromFile("key,code\n" + ["BASS UP", "BASS DOWN", "TREBLE UP", "TREBLE DOWN", "LEVEL SUBWOOFER UP", "LEVEL SUBWOOFER DOWN", "CURSOR UP", "CURSOR DOWN", "CHANNEL UP", "CHANNEL DOWN", "TUNER PRESET UP", "TUNER PRESET DOWN", "BRIGHT UP"].map((k, i) => `"${k}","${code(i + 2)}"`).join("\n"), "Marantz_SR5011.csv");
+ok(Object.keys(avr.ranges).join() === "bass,treble,level_subwoofer" && avr.ranges.bass.min === -6 && avr.ranges.level_subwoofer.step === 0.5, `ranges found: ${Object.keys(avr.ranges).join(", ")}`);
+ok(avr.cmds.find((c) => c.key === "BASS UP").m.step === 1 && avr.cmds.find((c) => c.key === "TREBLE DOWN").m.v === "treble" && !avr.cmds.find((c) => c.key === "CHANNEL UP").m && !avr.cmds.find((c) => c.key === "BRIGHT UP").m, "UP / DOWN commands count their value; cursors, channels and lone commands don't");
+const av = ir.put({ ...avr, emitter: { id: "UCD3" }, cmds: avr.cmds.map((c) => ({ ...c, on: true })) });
+await ir.command(av.id, "BASS_DOWN");
+ok(av.vals.bass === "-6", "bass unknown, lowered: starts at the bottom (−6)");
+for (let i = 0; i < 3; i++) await ir.command(av.id, "BASS_DOWN");
+await ir.command(av.id, "BASS_UP"); await ir.command(av.id, "BASS_UP");
+ok(av.vals.bass === "-4" && vars[`${av.id}_bass`] === "-4", "stops at −6, then counts up again (−4); a memory value too");
+await ir.command(av.id, "LEVEL_SUBWOOFER_DOWN"); await ir.command(av.id, "LEVEL_SUBWOOFER_UP");
+ok(av.vals.level_subwoofer === "-11.5", "a level in 0.5 steps");
+ir.setValue(av.id, "treble", "9");
+ok(av.vals.treble === "6", "set by hand: kept inside the range");
+ok(checkDevice({ ...avr, ranges: { bass: { name: "Bass", min: 6, max: -6, step: 1 } } }).some((e) => /lowest/.test(e)) && checkDevice({ ...avr, cmds: avr.cmds.map((c) => c.key === "BASS UP" ? { ...c, m: { v: "nope", step: 1 } } : c) }).some((e) => /understood/.test(e)), "bad ranges and unknown values refused");
+ir.remove(av.id);
 
 const ir2 = new IrDevices({ file: path.join(dir, "ir.json"), getCore: () => core, prefix: "self_control.main." });
 ok(ir2.devices.length === 1 && ir2.devices[0].cmds.length === rows.length && ir2.devices[0].emitter.port === "1:2", "read back after a restart");
