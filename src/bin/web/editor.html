@@ -3906,7 +3906,7 @@ function irTabVals(d, vals, saved) {
   const cards = Object.entries(vals).sort((a, b) => Object.keys(IR_VALUES).indexOf(a[0]) - Object.keys(IR_VALUES).indexOf(b[0])).map(([k, cmds]) => {
     const discrete = cmds.filter((c) => c.m.to != null), flip = cmds.some((c) => c.m.flip), abs = k === "volume" && discrete.length >= 2, rel = cmds.some((c) => c.m.step);
     let how, cls;
-    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: set it once to what the device shows; each up / down press then counts one. Using the original remote puts it out of step."; cls = abs ? "ok" : "warn"; }
+    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: each up / down press counts; it stops at 0, so lowering to 0 puts it back in step. Using the original remote puts it out of step."; cls = abs ? "ok" : "warn"; }
     else if (discrete.length >= 2 || (discrete.length && !["power", "mute"].includes(k))) { how = `Reliable: ${discrete.length} discrete command${discrete.length > 1 ? "s" : ""}${flip ? " (a toggle too)" : ""}.`; cls = "ok"; }
     else { how = "Toggle only: if someone uses the original remote the guess goes wrong. Correct it here, or prefer discrete codes."; cls = "warn"; }
     const options = [...new Set(discrete.map((c) => c.m.to))];
@@ -3925,7 +3925,7 @@ function irTabVals(d, vals, saved) {
     }
     return el("div", { class: "ir-val" },
       el("h4", {}, IR_VALUES[k], el("code", {}, `${saved?.id || "…"}_${k}`)),
-      k === "volume" && !abs ? el("div", { class: "hint", style: "font-size:12.5px" }, "Set it to the number the device shows; up / down then count from there.") : "",
+      k === "volume" && !abs ? el("div", { class: "hint", style: "font-size:12.5px" }, "Out of step? Lower the volume until the device and this both show 0; Volume up then counts from there. Or type what the device shows.") : "",
       el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0" }, el("span", { class: "hint" }, "Now (guess):"), ctl, saved ? el("span", { class: "hint" }, "← correct it") : el("span", { class: "hint" }, "(after saving)")),
       el("div", { class: "ir-how " + cls }, how),
       options.length > 1 && k !== "volume" ? el("div", { class: "ir-opts" }, options.slice(0, 24).map((o) => el("span", { class: "ir-chip" }, o)), options.length > 24 ? el("span", { class: "ir-chip" }, `+${options.length - 24}`) : "") : "");
@@ -3940,7 +3940,7 @@ function irTabVals(d, vals, saved) {
     el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0 6px 26px" }, el("span", { class: "hint" }, "Wait after Power on"), el("input", { type: "number", min: "0", max: "10", step: "0.5", value: String(o.onWait ?? 2), style: "width:70px", on: { change: (e) => { o.onWait = Number(e.target.value) || 0; } } }), el("span", { class: "hint" }, "s")),
     chk("skipSame", false, "Skip what's already set.", "A discrete command for what the guess already says isn't sent again. Off by default: sending it again is harmless and fixes a wrong guess."),
     vals.volume && !vals.volume.some((c) => c.m.to != null) ? el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "The device's volume goes from 0 to"), el("input", { type: "number", min: "1", max: "200", step: "1", value: String(o.volMax ?? 100), style: "width:70px", on: { change: (e) => { o.volMax = Number(e.target.value) || 100; } } }), el("span", { class: "hint" }, "(for the remote's volume slider; save to use it)")) : "",
-    el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, "dB")),
+    el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, vals.volume && !vals.volume.some((c) => c.m.to != null) ? "Each Volume up / down press counts" : "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, vals.volume && !vals.volume.some((c) => c.m.to != null) ? "" : "dB")),
     el("p", { class: "warn", style: "margin-top:10px" }, "Prefer discrete codes (Power on / Power off, one per input) in activities and Smart Controls: a toggle sent when the guess is wrong turns the device the wrong way."));
 }
 function irTabRemote(d, vals, saved) {

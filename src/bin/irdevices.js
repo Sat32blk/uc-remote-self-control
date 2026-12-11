@@ -319,7 +319,10 @@ export class IrDevices {
       const cur = parseFloat(v.volume);
       const abs = commandMap(d).abs.length >= 2;
       const max = d.opts?.volMax || 100;
-      if (Number.isFinite(cur)) v.volume = abs ? `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB` : String(Math.max(0, Math.min(max, cur + m.step)));
+      // counted: stops at 0 and at the top, so lowering until the device shows 0 puts it back in step
+      // (from unknown, Volume down starts the count at 0); each press counts "volStep"
+      if (Number.isFinite(cur)) v.volume = abs ? `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB` : String(Math.max(0, Math.min(max, Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10)));
+      else if (!abs && m.step < 0) v.volume = "0";
     }
     if (m.v === "input" || m.v === "sound" || m.v === "picture" || (m.v === "volume" && m.to)) { if (v.power == null) v.power = "On"; }
   }

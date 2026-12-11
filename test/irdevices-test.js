@@ -110,6 +110,15 @@ await ir.command(tv.id, "volume", { volume: 25 });
 ok(tv.vals.volume === "25" && sent.length === 5 && sent.every((x) => x.b.code === tv.cmds.find((c) => c.key === "VOLUME UP").code), "slider to 25 %: four more presses up");
 ir.setValue(tv.id, "volume", "0"); await ir.command(tv.id, "volume_down");
 ok(tv.vals.volume === "0", "never below 0");
+ir.setValue(tv.id, "volume", "3");
+for (let i = 0; i < 6; i++) await ir.command(tv.id, "volume_down");
+await ir.command(tv.id, "volume_up");
+ok(tv.vals.volume === "1", "lowered past 0 (count was off), then up: counts from 1 again");
+ir.setValue(tv.id, "volume", ""); await ir.command(tv.id, "volume_down");
+ok(tv.vals.volume === "0", "unknown, then Volume down: the count starts at 0");
+tv.opts.volStep = 2; await ir.command(tv.id, "volume_up");
+ok(tv.vals.volume === "2", "each press can count more than one (2)");
+tv.opts.volStep = 1;
 ir.remove(tv.id);
 
 const ir2 = new IrDevices({ file: path.join(dir, "ir.json"), getCore: () => core, prefix: "self_control.main." });
