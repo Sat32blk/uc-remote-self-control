@@ -3906,17 +3906,27 @@ function irTabVals(d, vals, saved) {
   const cards = Object.entries(vals).sort((a, b) => Object.keys(IR_VALUES).indexOf(a[0]) - Object.keys(IR_VALUES).indexOf(b[0])).map(([k, cmds]) => {
     const discrete = cmds.filter((c) => c.m.to != null), flip = cmds.some((c) => c.m.flip), abs = k === "volume" && discrete.length >= 2, rel = cmds.some((c) => c.m.step);
     let how, cls;
-    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: up / down move a step count (no direct-volume codes)."; cls = abs ? "ok" : "warn"; }
+    if (k === "volume") { how = abs ? `Exact: ${discrete.length} direct-volume codes set it in dB${rel ? "; up / down move it one step" : ""}.` : "Counted: set it once to what the device shows; each up / down press then counts one. Using the original remote puts it out of step."; cls = abs ? "ok" : "warn"; }
     else if (discrete.length >= 2 || (discrete.length && !["power", "mute"].includes(k))) { how = `Reliable: ${discrete.length} discrete command${discrete.length > 1 ? "s" : ""}${flip ? " (a toggle too)" : ""}.`; cls = "ok"; }
     else { how = "Toggle only: if someone uses the original remote the guess goes wrong. Correct it here, or prefer discrete codes."; cls = "warn"; }
     const options = [...new Set(discrete.map((c) => c.m.to))];
     const cur = saved?.vals?.[k] ?? null;
-    const choices = k === "volume" && !abs ? [] : options.length ? options : ["On", "Off"];
+    const choices = options.length ? options : ["On", "Off"];
     const sel = el("select", { disabled: !saved, on: { change: (e) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: k, to: e.target.value }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(`${IR_VALUES[k]} set to ${e.target.value} (nothing was sent).`); }) } },
       el("option", { value: "" }, "Unknown"), (cur && !choices.includes(cur) ? [cur, ...choices] : choices).map((o) => el("option", { selected: o === cur }, o)));
+    let ctl = sel;
+    if (k === "volume") {
+      // a number: dB when the device has direct-volume codes, otherwise the device's own volume number
+      const max = d.opts?.volMax || 100, n = cur == null ? "" : String(parseFloat(cur));
+      const box = el("input", { type: "number", step: abs ? "0.5" : "1", min: abs ? "-99" : "0", max: abs ? "20" : String(max), value: n, placeholder: "unknown", style: "width:90px", disabled: !saved, "aria-label": "Volume now" });
+      const setTo = (to) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: "volume", to }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(to ? `Volume set to ${to} (nothing was sent).` : "Volume set to unknown."); });
+      ctl = el("span", { class: "row", style: "gap:6px;align-items:center" }, box, el("span", { class: "hint" }, abs ? "dB" : `of ${max}`),
+        el("button", { class: "btn small", type: "button", disabled: !saved, on: { click: () => { const x = box.value.trim(); setTo(x === "" ? "" : abs ? `${Number(x)} dB` : String(Math.round(Number(x)))); } } }, "Set"));
+    }
     return el("div", { class: "ir-val" },
       el("h4", {}, IR_VALUES[k], el("code", {}, `${saved?.id || "…"}_${k}`)),
-      el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0" }, el("span", { class: "hint" }, "Now (guess):"), sel, saved ? el("span", { class: "hint" }, "← correct it") : el("span", { class: "hint" }, "(after saving)")),
+      k === "volume" && !abs ? el("div", { class: "hint", style: "font-size:12.5px" }, "Set it to the number the device shows; up / down then count from there.") : "",
+      el("div", { class: "row", style: "gap:6px;align-items:center;margin:6px 0" }, el("span", { class: "hint" }, "Now (guess):"), ctl, saved ? el("span", { class: "hint" }, "← correct it") : el("span", { class: "hint" }, "(after saving)")),
       el("div", { class: "ir-how " + cls }, how),
       options.length > 1 && k !== "volume" ? el("div", { class: "ir-opts" }, options.slice(0, 24).map((o) => el("span", { class: "ir-chip" }, o)), options.length > 24 ? el("span", { class: "ir-chip" }, `+${options.length - 24}`) : "") : "");
   });
@@ -3929,6 +3939,7 @@ function irTabVals(d, vals, saved) {
     chk("turnOnFirst", true, "Turn it on first.", "Picking an input or sound mode while the guess says off sends Power on first, waits, then the input."),
     el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0 6px 26px" }, el("span", { class: "hint" }, "Wait after Power on"), el("input", { type: "number", min: "0", max: "10", step: "0.5", value: String(o.onWait ?? 2), style: "width:70px", on: { change: (e) => { o.onWait = Number(e.target.value) || 0; } } }), el("span", { class: "hint" }, "s")),
     chk("skipSame", false, "Skip what's already set.", "A discrete command for what the guess already says isn't sent again. Off by default: sending it again is harmless and fixes a wrong guess."),
+    vals.volume && !vals.volume.some((c) => c.m.to != null) ? el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "The device's volume goes from 0 to"), el("input", { type: "number", min: "1", max: "200", step: "1", value: String(o.volMax ?? 100), style: "width:70px", on: { change: (e) => { o.volMax = Number(e.target.value) || 100; } } }), el("span", { class: "hint" }, "(for the remote's volume slider; save to use it)")) : "",
     el("label", { class: "row", style: "gap:6px;align-items:center;margin:2px 0" }, el("span", { class: "hint" }, "Volume up / down moves the exact value by"), el("input", { type: "number", min: "0.1", max: "5", step: "0.1", value: String(o.volStep ?? 1), style: "width:70px", on: { change: (e) => { o.volStep = Number(e.target.value) || 1; } } }), el("span", { class: "hint" }, "dB")),
     el("p", { class: "warn", style: "margin-top:10px" }, "Prefer discrete codes (Power on / Power off, one per input) in activities and Smart Controls: a toggle sent when the guess is wrong turns the device the wrong way."));
 }

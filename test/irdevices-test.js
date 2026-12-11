@@ -97,6 +97,21 @@ const use = await ir.usage(d.id, [{ where: "Smart Control Game time", entity: EN
 ok(use["POWER ON"]?.includes("Watch TV · start sequence") && use["INPUT GAME"]?.length === 2 && use["VOLUME UP"]?.[0] === "Watch TV · VOLUME_UP key", `used in: sequences, keys, Smart Controls (${JSON.stringify(use["INPUT GAME"])})`);
 ok(use["MODE STEREO"]?.[0] === "Watch TV · page main" && use["POWER OFF"]?.[0] === "Macro All off" && !use["INPUT HDMI 2"], "used in: pages and macros; unused commands have nothing");
 
+// a TV with volume up / down only: the count is set by hand, then presses count from it
+const tvFile = "key,code\n" + ["POWER ON", "POWER OFF", "VOLUME UP", "VOLUME DOWN", "MUTE TOGGLE"].map((k, i) => `"${k}","${code(i + 20)}"`).join("\n");
+const tv = ir.put({ ...draftFromFile(tvFile, "Samsung_QN90B.csv"), emitter: { id: "UCD3", port: "3" }, opts: { volMax: 100 } });
+ok(features(tv).includes("volume") && ir.attrs(tv).volume === undefined, "counted volume: a slider, but no value until it's set");
+ok((await ir.command(tv.id, "volume", { volume: 30 })) === 400, "slider before the count is known: refused");
+ir.setValue(tv.id, "volume", "20");
+sent.length = 0;
+await ir.command(tv.id, "volume_up");
+ok(tv.vals.volume === "21" && ir.attrs(tv).volume === 21, "volume up counts one (21 of 100)");
+await ir.command(tv.id, "volume", { volume: 25 });
+ok(tv.vals.volume === "25" && sent.length === 5 && sent.every((x) => x.b.code === tv.cmds.find((c) => c.key === "VOLUME UP").code), "slider to 25 %: four more presses up");
+ir.setValue(tv.id, "volume", "0"); await ir.command(tv.id, "volume_down");
+ok(tv.vals.volume === "0", "never below 0");
+ir.remove(tv.id);
+
 const ir2 = new IrDevices({ file: path.join(dir, "ir.json"), getCore: () => core, prefix: "self_control.main." });
 ok(ir2.devices.length === 1 && ir2.devices[0].cmds.length === rows.length && ir2.devices[0].emitter.port === "1:2", "read back after a restart");
 ir.remove(d.id);

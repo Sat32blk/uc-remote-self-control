@@ -208,7 +208,7 @@ export function features(d) {
   if (std.on || std.off) f.add("on_off");
   if (sources.length) f.add("select_source");
   if (modes.length) f.add("select_sound_mode");
-  if (abs.length >= 2) f.add("volume");
+  if (abs.length >= 2 || (std.volume_up && std.volume_down)) f.add("volume"); // (counted: works once the count is known)
   return [...f];
 }
 
@@ -275,7 +275,7 @@ export class IrDevices {
       this.devices.push(d);
     }
     Object.assign(d, { name: body.name.trim(), kind: body.kind, file: body.file || d.file || "", emitter: body.emitter || null,
-      opts: { turnOnFirst: body.opts?.turnOnFirst !== false, skipSame: !!body.opts?.skipSame, onWait: Math.min(10, Math.max(0, Number(body.opts?.onWait ?? 2))), volStep: Math.min(5, Math.max(0.1, Number(body.opts?.volStep ?? 1))) },
+      opts: { turnOnFirst: body.opts?.turnOnFirst !== false, skipSame: !!body.opts?.skipSame, onWait: Math.min(10, Math.max(0, Number(body.opts?.onWait ?? 2))), volStep: Math.min(5, Math.max(0.1, Number(body.opts?.volStep ?? 1))), volMax: Math.min(200, Math.max(1, Math.round(Number(body.opts?.volMax ?? 100)))) },
       cmds: body.cmds.map((c) => ({ key: c.key, name: String(c.name || c.key).slice(0, 60), sc: c.sc, code: c.code.trim().replace(/,/g, " ").toUpperCase(), g: GROUPS.includes(c.g) ? c.g : group(c.key, body.kind), m: c.m || null, on: !!c.on })) });
     this.save(true);
     return d;
@@ -291,6 +291,7 @@ export class IrDevices {
     if ((v.mute === "On" || v.mute === "Off") && d.cmds.some((c) => c.on && c.m?.v === "mute")) a.muted = v.mute === "On";
     const db = parseFloat(v.volume);
     if (abs.length >= 2 && Number.isFinite(db)) { const lo = abs[0].db, hi = abs[abs.length - 1].db; a.volume = Math.round(Math.max(0, Math.min(100, ((db - lo) / (hi - lo || 1)) * 100))); }
+    else if (abs.length < 2 && Number.isFinite(db)) a.volume = Math.round(Math.max(0, Math.min(100, (db / (d.opts?.volMax || 100)) * 100))); // counted: the TV's own number on its scale
     return a;
   }
   /** Memory value names: "<device>_<value>" (e.g. marantz_sr5011_input). */
@@ -317,7 +318,8 @@ export class IrDevices {
     else if (m.step) {
       const cur = parseFloat(v.volume);
       const abs = commandMap(d).abs.length >= 2;
-      if (Number.isFinite(cur)) v.volume = abs ? `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB` : String(cur + m.step);
+      const max = d.opts?.volMax || 100;
+      if (Number.isFinite(cur)) v.volume = abs ? `${Math.round((cur + m.step * (d.opts?.volStep || 1)) * 10) / 10} dB` : String(Math.max(0, Math.min(max, cur + m.step)));
     }
     if (m.v === "input" || m.v === "sound" || m.v === "picture" || (m.v === "volume" && m.to)) { if (v.power == null) v.power = "On"; }
   }
@@ -360,6 +362,15 @@ export class IrDevices {
         if (!c) return 400;
         await powerOnFirst();
         if (!skip(c.key)) await go(c.key);
+        return 200;
+      }
+      if (cmd === "volume" && map.abs.length < 2) {
+        // counted: press up / down the difference (needs the count to be known; at most 25 presses)
+        const cur = parseFloat(v.volume), max = d.opts?.volMax || 100;
+        if (!Number.isFinite(cur) || !map.std.volume_up || !map.std.volume_down) return 400;
+        const want = Math.round((Math.max(0, Math.min(100, Number(params.volume) || 0)) / 100) * max);
+        let n = Math.max(-25, Math.min(25, want - cur));
+        while (n !== 0) { await go(n > 0 ? map.std.volume_up : map.std.volume_down); n += n > 0 ? -1 : 1; if (n) await wait(0.12); }
         return 200;
       }
       if (cmd === "volume") {
