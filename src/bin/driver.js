@@ -811,6 +811,43 @@ const irApi = {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Smart Layouts' switches: a layout with "Switch on the remote" gets its own button, named after the layout
+// ("Game Menu - PS4"); pressing it shows that layout (and, as set, turns the default activity on first and goes
+// back to automatic once its start steps are done). Not Smart Controls: made and kept by Smart Layouts.
+// ---------------------------------------------------------------------------
+const AREA_LAYOUTS = "Smart Layouts";
+const lySwitchEntities = {};
+function buildLayoutSwitches() {
+  for (const k of Object.keys(lySwitchEntities)) delete lySwitchEntities[k];
+  for (const w of smartLayouts?.switches() || []) {
+    lySwitchEntities[w.id] = new uc.Button(w.id, { en: w.name }, {
+      area: AREA_LAYOUTS,
+      cmdHandler: async () => {
+        if (!core) return uc.StatusCodes.ServiceUnavailable;
+        smartLayouts.pressSwitch(w.id).then((said) => log(`smart layouts: switch ${w.name}: ${said}`)).catch((e) => warn("smart layouts: switch:", e.message));
+        return uc.StatusCodes.Ok;
+      }
+    });
+  }
+}
+/** After saving Smart Layouts: switches made, renamed or removed, on the remote too. */
+async function syncLayoutSwitches(before) {
+  buildLayoutSwitches(); registerEntities();
+  if (!core) return [];
+  const now = Object.keys(lySwitchEntities), notes = [];
+  const add = now.filter((id) => !before.includes(id));
+  if (add.length) {
+    try { await core.get(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities?filter=NEW&reload=true&limit=100`); } catch {}
+    try { await core.post(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities`, add); notes.push(`${add.length} switch${add.length > 1 ? "es" : ""} added to the remote`); }
+    catch (e) { notes.push(`couldn't add the switches to the remote: ${e.message}`); }
+  }
+  for (const id of before.filter((x) => !now.includes(x))) {
+    try { await core.request("DELETE", `/entities/${encodeURI(`${OWN_PREFIX}.${id}`)}`); notes.push(`switch ${id} removed from the remote`); } catch {}
+  }
+  return notes;
+}
+
 function registerEntities() {
   api.clearAvailableEntities();
   for (const [, id] of LAYOUT) api.addAvailableEntity(entities[id]);
@@ -822,6 +859,7 @@ function registerEntities() {
   for (const e of Object.values(awEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(aaEntities)) api.addAvailableEntity(e);
   for (const e of Object.values(irEntities)) api.addAvailableEntity(e);
+  for (const e of Object.values(lySwitchEntities)) api.addAvailableEntity(e);
   for (const e of webviewEntities) api.addAvailableEntity(e);
   syncConfiguredEntities();
 }
@@ -1828,6 +1866,7 @@ smartLayouts = new SmartLayouts({ getCore: () => core, test: (c, cache) => smart
   onAuto: (set) => { if (set.cfg.var && smart && smart.vars[set.cfg.var] !== "auto") { smart.vars[set.cfg.var] = "auto"; smart.saveVars(); } },
   log, warn });
 setInterval(() => { if (!standby && core && smart && smartLayouts.enabled) smartLayouts.refresh(); }, 1000);
+buildLayoutSwitches(); // (registered with the rest)
 remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
 remotePages.android = androidApps; // the Keyboard page types into these TVs
@@ -2070,45 +2109,15 @@ const webServer = startWebServer({
       const ctx = { resolvable: (x) => typeof x === "string" && x.includes("."), selfKnown: (x) => selfApi.keys.includes(x) };
       const v = validateLayouts(body, { vCond: (c, p, e) => vCond(c, p, e, ctx), vActions: (a, p, e) => vActions(a, p, e, ctx) });
       if (v.errors.length) return { ok: false, errors: [...new Set(v.errors)] };
+      const before = Object.keys(lySwitchEntities);
       const r = await smartLayouts.replace(v.cfg);
       syncCoreEvents();
+      r.notes = [...(r.notes || []), ...(await syncLayoutSwitches(before))];
       if (r.errors.length) return { ok: false, errors: r.errors, notes: r.notes, ...smartLayouts.view() };
       log(`smart layouts saved: ${v.cfg.sets.length} Smart Layout(s), ${v.cfg.sets.reduce((n, x) => n + x.rules.length, 0)} layout(s)`);
       return { ok: true, errors: [], notes: r.notes, ...smartLayouts.view() };
     },
-    restore: (id) => smartLayouts.restore(id),
-    /**
-     * "Make a switch": a Smart Control that shows a layout and then lets the conditions decide again once its
-     * start steps are done ({ layout, to, then: "auto" }); made (or made again) and put on the remote.
-     */
-    makeSwitch: async ({ set, to = "" } = {}) => {
-      const st = smartLayouts.set(set);
-      if (!st) throw Object.assign(new Error("Save the Smart Layout first."), { code: 404 });
-      if (to && !st.rule(to)) throw Object.assign(new Error("Save the layout first."), { code: 404 });
-      const label = st.label(to);
-      const id = ("smart_sw_" + label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")).slice(0, 40).replace(/_+$/, "");
-      let obj;
-      try { obj = JSON.parse(loadRulesText()); } catch { obj = { buttons: [] }; }
-      obj.buttons = Array.isArray(obj.buttons) ? obj.buttons : [];
-      const btn = { id, name: label.slice(0, 40), do: [{ layout: st.id, to, then: "auto" }] };
-      const i = obj.buttons.findIndex((x) => x.id === id);
-      if (i >= 0) obj.buttons[i] = btn; else obj.buttons.push(btn);
-      const v = validateRules(JSON.stringify(obj), selfApi.keys);
-      if (v.errors.length) throw Object.assign(new Error(v.errors.slice(0, 3).join("; ")), { code: 422 });
-      writeText(rulesFile, JSON.stringify(obj, null, 2));
-      initSmart();
-      log(`smart layouts: switch ${id} made for ${label}`);
-      // on the remote too (the integration's new button)
-      let added = false;
-      if (core) {
-        try { await core.get(`/entities/${encodeURI(`${OWN_PREFIX}.${id}`)}`); } catch (e) {
-          if (e.status && e.status !== 404) throw e;
-          try { await core.get(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities?filter=NEW&reload=true&limit=100`); } catch {}
-          try { await core.post(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities`, [id]); added = true; } catch (e2) { warn("smart layouts: switch:", e2.message); }
-        }
-      }
-      return { id, name: btn.name, button: btn, entity: `${OWN_PREFIX}.${id}`, added, replaced: i >= 0 };
-    }
+    restore: (id) => smartLayouts.restore(id)
   },
   triggersApi: {
     get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive(), standby }),

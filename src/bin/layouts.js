@@ -51,7 +51,9 @@ export const LY_SETTLE = 0.5;
  * as they agree with the picked layout (its start steps usually make them: the receiver is now on PS4) or after
  * this long at the latest, so a device that reports its change a moment late doesn't bounce the layout back.
  */
-export const LY_AUTO_GRACE_MS = 5000; // seconds the conditions must point at a new layout before it changes
+export const LY_AUTO_GRACE_MS = 5000;
+/** A layout switch's entity id: "lysw_" + the layout's id without "ly_" (≤ 45 characters). */
+export const layoutSwitchId = (ruleId) => ("lysw_" + String(ruleId).replace(/^ly_/, "")).slice(0, 45); // seconds the conditions must point at a new layout before it changes
 /** The Memory value a Smart Layout follows, from its activity's name: "Watch TV" → "watch_tv_layout". */
 export const layoutVar = (name) => `${String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "smart"}_layout`;
 const SET_RE = /^ls_[a-z0-9_]{1,40}$/;
@@ -112,7 +114,10 @@ export function validateLayouts(body, ctx = {}) {
       const mode = r?.mode === "controls" ? "controls" : "steps";
       const ends = r?.ends === "stay" ? "stay" : "back";
       const steps = mode === "steps";
-      return { id: rid, name, if: r?.if, from, mode, ends,
+      // a switch on the remote for this layout (its own button, named after the layout): auto = back to automatic
+      // once its start steps are done; start = turn the default activity on first when it's off
+      const sw = r?.switch && typeof r.switch === "object" ? { auto: r.switch.auto !== false, start: !!r.switch.start } : null;
+      return { id: rid, name, if: r?.if, from, mode, ends, ...(sw ? { switch: sw } : {}),
         start: steps ? vSteps(r?.start ?? r?.enter, `${at}, start steps`, errors, ctx.vActions) : [],
         stop: steps ? vSteps(r?.stop, `${at}, stop steps`, errors, ctx.vActions) : [] };
     });
@@ -543,7 +548,7 @@ export class SmartLayouts {
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
     this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, var: typeof s.var === "string" ? s.var : "", ...(s.varAuto ? { varAuto: true } : {}), ...(s.power === "custom" ? { power: "custom" } : {}),
-      rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
+      rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", ...(r.switch ? { switch: r.switch } : {}), start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {
     try { writeText(this.file, JSON.stringify({ sets: this.sets.map((s) => s.toJSON()) }, null, 2)); }
@@ -661,6 +666,25 @@ export class SmartLayouts {
   }
 
   /** A "Change layout" step. Returns what it did. */
+  /** The layouts with a switch on the remote: [{ id (entity), set, rule, name, auto, start }]. */
+  switches() {
+    const out = [];
+    for (const s of this.sets) for (const r of s.cfg.rules) if (r.switch) out.push({ id: layoutSwitchId(r.id), set: s.id, rule: r.id, name: s.label(r.id), auto: r.switch.auto !== false, start: !!r.switch.start, stage: s.cfg.stage });
+    return out;
+  }
+  /** A layout's switch pressed: (the default activity on first, if asked) the layout, then automatic if asked. */
+  async pressSwitch(entityId) {
+    const w = this.switches().find((x) => x.id === entityId);
+    if (!w) throw new Error(`no layout switch ${entityId}`);
+    if (w.start) {
+      const core = this.o.getCore();
+      let on = false;
+      try { on = (await core.get(`/entities/${encodeURI(w.stage)}`))?.attributes?.state === "ON"; } catch {}
+      if (!on) await core.request("PUT", `/entities/${encodeURI(w.stage)}/command`, { cmd_id: "activity.on" });
+    }
+    return this.pick(w.set, w.rule, { thenAuto: w.auto });
+  }
+
   async pick(id, to, opts = {}) {
     const s = this.set(id);
     if (!s) throw new Error(`no Smart Layout ${id}`);

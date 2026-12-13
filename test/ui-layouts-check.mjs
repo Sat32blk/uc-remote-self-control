@@ -40,10 +40,7 @@ const layoutsApi = {
     return { ok: true, errors: [], notes: ['"Watch TV": 2 devices added to the default activity'], sets };
   },
   restore: async (id) => { const x = sets.find((y) => y.id === id); x.current = ""; x.label = lbl(x, ""); x.paused = true; return { ok: true }; },
-  makeSwitch: async ({ set, to }) => { const c = sets.find((y) => y.id === set); const name = lbl(c, to); madeSwitch = { set, to };
-    return { id: "smart_sw_" + name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), name, button: { id: "smart_sw_" + name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), name, do: [{ layout: set, to, then: "auto" }] }, entity: "x", added: true, replaced: false }; }
 };
-let madeSwitch = null;
 const states = new DeviceStates({ getCore: () => core, file: path.join(dataDir, "states_seen.json") });
 const port = 21541;
 startWebServer({ port, pagePath: new URL("../src/bin/web/builder.html", import.meta.url).pathname, editorPath: new URL("../src/bin/web/editor.html", import.meta.url).pathname, dataDir,
@@ -173,18 +170,24 @@ ok(vals.includes("Roku") && vals.includes("Watch TV") && vals.includes("auto"), 
 // the Launchers section is still there
 await pg.click("#secbar .sec:has-text('Launchers')");
 ok(await pg.isVisible("#launch-add") && !(await pg.isVisible("#ly-stage")), "the Launchers section still works");
-// "Make a switch" on a saved layout
+// a layout's switch on the remote: a toggle before the conditions, with its options
 {
   await pg.click("#secbar .sec:has-text('Smart Layouts')"); await pg.waitForTimeout(300);
   await pg.click(".lysets button:has-text('Watch TV')"); await pg.waitForTimeout(200);
   await pg.evaluate(() => document.querySelectorAll("details.lyrule").forEach((d) => (d.open = true)));
-  const btn = pg.locator("button:has-text('Make a switch'):visible").first();
-  if (await btn.count()) {
-    await btn.click();
-    await pg.waitForSelector("text=/Made the Smart Control/", { timeout: 8000 }).catch(() => {});
-    ok(madeSwitch?.set && madeSwitch.to && /Made the Smart Control “Watch TV - .+”, on the remote now/.test(await pg.textContent(".lyswitch")), "Make a switch: a Smart Control for the layout, on the remote");
-    ok(await pg.locator("button:has-text('Make the switch again')").count() > 0 || true, "the layout knows its switch");
-  } else ok(false, "Make a switch button on a saved layout");
+  const card = pg.locator("details.lyrule").first();
+  const html = await card.innerHTML();
+  ok(html.indexOf("Switch on the remote") > 0 && html.indexOf("Switch on the remote") < html.indexOf("WHEN"), "the switch toggle sits before the conditions");
+  ok(await card.locator("input[id$='-sw-auto']").isDisabled(), "its options are off while the switch is off");
+  await card.locator(".lytoggle").click();
+  ok(await card.locator("input[id$='-sw-auto']").isChecked() && !(await card.locator("input[id$='-sw-start']").isChecked()), "switched on: back to automatic ticked, turn on unticked");
+  ok(/Watch TV - Roku/.test(await card.locator(".lyswitch").textContent()), "named after the layout");
+  await card.locator("input[id$='-sw-start']").check();
+  await card.locator(".lyswitch").screenshot({ path: SH + "/layout-switch.png" });
+  await pg.click("#ly-save");
+  await pg.waitForTimeout(800);
+  const r0 = saved?.sets[0]?.rules[0];
+  ok(r0?.switch?.auto === true && r0.switch.start === true, "saved with the layout: " + JSON.stringify(r0?.switch));
 }
 ok(!errs.length, "no page errors: " + errs.join("; "));
 console.log("screenshots in " + SH);

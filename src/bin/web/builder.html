@@ -473,6 +473,14 @@ label.check input { min-height: 0; width: 18px; height: 18px; }
 .reload-status ul { margin: 4px 0 0; padding-left: 18px; }
 .reload-status > button { position: absolute; top: 4px; right: 4px; }
 .addnote { display: block; margin-top: 4px; font-size: 13px; }
+.lyswitch{gap:14px;align-items:center;flex-wrap:wrap;margin:2px 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.lyswitch .chk{display:inline-flex;align-items:center;gap:6px;margin:0;opacity:.55}.lyswitch .chk input{margin:0}.lyswitch.on .chk{opacity:1}
+.lytoggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.lytoggle input{position:absolute;opacity:0;width:1px;height:1px}
+.lytrack{width:34px;height:20px;border-radius:999px;background:var(--line);position:relative;transition:.15s;flex:none}
+.lytrack::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:.15s}
+.lytoggle input:checked+.lytrack{background:var(--accent,#2f6fdb)}.lytoggle input:checked+.lytrack::after{left:16px}
+.lytoggle input:focus-visible+.lytrack{outline:2px solid var(--accent,#2f6fdb);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -4639,11 +4647,11 @@ const lySeqSteps = (seq) => (seq || []).map((x) => (x?.type === "delay" ? { dela
   .filter(Boolean).map((a) => stepIn(a, {}));
 const lyAct = (id) => LY.acts.find((a) => a.id === id) || null;
 const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", var: typeof s.var === "string" ? s.var : undefined, varAuto: !!s.varAuto,
-  rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, ...(r.if === "manual" ? { join: "all", conds: [] } : awCondsIn(r.if)), from: r.from, mode: r.mode === "controls" ? "controls" : "steps", legacy: r.mode === "devices", noStop: !Array.isArray(r.stop), ends: r.ends || "back", start: lySteps(r.start ?? r.enter), stop: lySteps(r.stop) })) }));
+  rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, ...(r.if === "manual" ? { join: "all", conds: [] } : awCondsIn(r.if)), from: r.from, mode: r.mode === "controls" ? "controls" : "steps", legacy: r.mode === "devices", noStop: !Array.isArray(r.stop), ends: r.ends || "back", switch: r.switch ? { auto: r.switch.auto !== false, start: !!r.switch.start } : null, start: lySteps(r.start ?? r.enter), stop: lySteps(r.stop) })) }));
 function lyOut() {
   return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, var: (s.var || "").trim(), ...(s.varAuto && (s.var || "").trim() ? { varAuto: true } : {}), rules: s.rules.map((r) => {
     const conds = r.conds.map(condOut);
-    return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends,
+    return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends, ...(r.switch ? { switch: { auto: r.switch.auto !== false, start: !!r.switch.start } } : {}),
       start: r.mode === "steps" ? lyStepsOut(r.start) : [], stop: r.mode === "steps" ? lyStepsOut(r.stop) : [] };
   }) })) };
 }
@@ -4777,33 +4785,21 @@ function lyDetails(key, openByDefault, summary, ...kids) {
   return d;
 }
 /**
- * "Make a switch": a Smart Control (a button for a page or a key) that shows this layout, runs its start steps,
- * then lets the conditions decide again. Made on the integration and put on the remote.
+ * A switch on the remote for this layout: its own button, named after the layout ("Watch TV - Roku"), made and
+ * kept by Smart Layouts (not one of your Smart Controls). Options: back to automatic once its start steps are
+ * done; turn the default activity on first.
  */
 function lySwitchRow(s, r, id) {
-  const savedSet = LY.view?.sets?.find((x) => x.id === s.id), savedRule = savedSet?.rules?.find((x) => x.id === r.id);
-  const sw = lySwitchOf(s.id, r.id);
-  return el("div", { class: "row lyswitch", style: "gap:8px;align-items:center;margin:4px 0 8px" },
-    el("button", { type: "button", class: "small", id: id + "-sw", disabled: !savedRule, title: savedRule ? "" : "Save the Smart Layouts first",
-      on: { click: async (e) => {
-        const b = e.currentTarget; b.disabled = true;
-        const res = await api("POST", "/api/layouts/switch", { set: s.id, to: r.id });
-        b.disabled = false;
-        const msg = $("#" + id + "-swmsg");
-        if (!res.ok) { if (msg) { msg.className = "status err"; msg.textContent = res.data.error || "Couldn't make it."; } return; }
-        // into the Smart Controls being edited too (so saving them later keeps it)
-        const fresh = fromRules({ buttons: [res.data.button] })[0];
-        const clean = saved === JSON.stringify(toRules(buttons), null, 2);
-        const at = buttons.findIndex((x) => x.id === res.data.id);
-        if (at >= 0) buttons[at] = fresh; else buttons.push(fresh);
-        if (clean) saved = JSON.stringify(toRules(buttons), null, 2);
-        if (msg) { msg.className = "status ok"; msg.textContent = `${res.data.replaced ? "Updated" : "Made"} the Smart Control “${res.data.name}”${res.data.added ? ", on the remote now" : ""}: put it on a page or a key.`; }
-      } } }, sw ? "Make the switch again" : "Make a switch"),
-    el("span", { class: "hint", id: id + "-swmsg" }, sw ? `Smart Control “${sw.name}”: shows it, runs its start steps, then automatic again.` : "A Smart Control that shows this layout, runs its start steps, then lets the conditions decide again."));
-}
-/** The Smart Control already made as a switch for this layout, if any. */
-function lySwitchOf(set, to) {
-  return (buttons || []).find((b) => { const st = JSON.stringify(toRules([b])); return st.includes(`"layout":"${set}"`) && st.includes(`"to":"${to}"`) && st.includes(`"then":"auto"`) && /^smart_sw_/.test(b.id || ""); }) || null;
+  const on = !!r.switch, sw = r.switch || { auto: true, start: false };
+  const opt = (key, label, title) => el("label", { class: "chk", title }, el("input", { type: "checkbox", id: `${id}-sw-${key}`, checked: !!sw[key], disabled: !on,
+    on: { change: (e) => { r.switch[key] = e.target.checked; lyDirtyBar(); } } }), " ", label);
+  return el("div", { class: "row lyswitch" + (on ? " on" : "") },
+    el("label", { class: "lytoggle", title: "A button on the remote that shows this layout" },
+      el("input", { type: "checkbox", role: "switch", id: id + "-sw", "aria-label": "Switch on the remote", checked: on, on: { change: (e) => { r.switch = e.target.checked ? { auto: true, start: false } : null; renderLY(); } } }),
+      el("span", { class: "lytrack", "aria-hidden": "true" }), " ", el("b", {}, "Switch on the remote"),
+      on ? el("span", { class: "hint" }, ` “${r.from ? lyLabel(s, r) : "…"}”`) : ""),
+    opt("auto", "back to automatic after its start steps", "Once its start steps are done, the conditions decide again (when they agree with it, or after 5 s)"),
+    opt("start", `turn ${lyBase(s)} on if it's off`, `Pressed while ${lyBase(s)} is off: start it, then show this layout`));
 }
 function lyCard(s, r, i) {
   const id = `ly${LY.at}-${i}`, stages = new Set(LY.sets.map((x) => x.stage));
@@ -4833,8 +4829,8 @@ function lyCard(s, r, i) {
       renderLY();
     }, "Activity to show")),
     field(id + "-m", "When it becomes active", select(id + "-m", [["steps", "Screen, buttons and steps"], ["controls", "Only screen and buttons"]], r.mode, (v) => { r.mode = v; renderLY(); }, "When it becomes active")),
-    field(id + "-e", "When it stops matching", select(id + "-e", [["back", `back to ${lyBase(s)}`], ["stay", "keep it until another layout matches"]], r.ends, (v) => { r.ends = v; lyDirtyBar(); }, "When it stops matching"))),
-    lySwitchRow(s, r, id));
+    field(id + "-e", "When it stops matching", select(id + "-e", [["back", `back to ${lyBase(s)}`], ["stay", "keep it until another layout matches"]], r.ends, (v) => { r.ends = v; lyDirtyBar(); }, "When it stops matching"))));
+  card.append(lySwitchRow(s, r, id));
   const b = el("div", { class: "branch" });
   b.append(el("div", { class: "branch-head" }, el("span", { class: "tag" }, "WHEN"),
     r.conds.length > 1 ? select(id + "-j", [["all", "all of these"], ["any", "any of these"]], r.join, (v) => { r.join = v; lyDirtyBar(); }, "Match") : "",

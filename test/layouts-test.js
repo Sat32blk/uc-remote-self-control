@@ -175,6 +175,22 @@ await ly.pick("ls_tv", "ly_roku", { thenAuto: true }); await ly.busyP; S().lastS
 ok(S().current === "ly_roku" && !S().manual && autos === 3, "switch to the layout already showing (and the conditions agree): nothing to start, automatic at once");
 ly.o.onAuto = null;
 
+// ---- a layout's switch on the remote: its own button, named after the layout ----
+{
+  const vs = validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, rules: [{ ...ZIDOO, switch: { auto: true, start: true } }, ROKU] }] });
+  ok(!vs.errors.length && vs.cfg.sets[0].rules[0].switch?.start === true && !vs.cfg.sets[0].rules[1].switch, "a layout's switch (and its options) is kept when saved");
+  const keep = S().cfg.rules.find((r) => r.id === "ly_zidoo");
+  keep.switch = { auto: true, start: true };
+  const sws = ly.switches();
+  ok(sws.length === 1 && sws[0].id === "lysw_zidoo" && sws[0].name === "Watch TV - Zidoo", "one switch: " + JSON.stringify(sws.map((w) => [w.id, w.name])));
+  stage().state = "OFF"; calls.length = 0; E.avr.source = "TV";
+  said = await ly.pressSwitch("lysw_zidoo");
+  ok(calls.some((c) => c[0] === "PUT" && /\/entities\/uc\.main\.living\/command/.test(c[1]) && c[2]?.cmd_id === "activity.on") && S().manual?.target === "ly_zidoo" && S().manual.auto, "pressed while Watch TV is off: Watch TV turned on, Zidoo picked, then automatic: " + said);
+  stage().state = "ON"; S().lastSwap = 0; await ly.refresh(); await ly.busyP;
+  ok(S().current === "ly_zidoo", "…and Zidoo shows once Watch TV is on");
+  S().manual = null; delete keep.switch; S().lastSwap = 0; E.avr.source = "Roku"; await ly.refresh(); await ly.busyP;
+}
+
 // ---- a Smart Control that starts the activity and then picks a layout ----
 stage().state = "OFF"; E.avr.source = "TV"; await ly.refresh();
 ok(S().current === "", "off: Watch TV");
