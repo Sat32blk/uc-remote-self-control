@@ -186,6 +186,13 @@ ok(await pg.isVisible("#launch-add") && !(await pg.isVisible("#ly-stage")), "the
   await card.locator(".lyswitch").screenshot({ path: SH + "/layout-switch.png" });
   await pg.click("#ly-save");
   await pg.waitForTimeout(800);
+  // the default screen's switch, in step 1
+  await pg.locator(".lystep .lytoggle:has(#ly-home-sw)").click();
+  ok(/Watch TV/.test(await pg.textContent(".lystep .lyswitch")) && !(await pg.isDisabled("#ly-home-sw-start")), "step 1: a switch back to Watch TV's own screen");
+  await pg.locator(".lystep .lyswitch").first().screenshot({ path: SH + "/home-switch.png" });
+  await pg.click("#ly-save");
+  await pg.waitForTimeout(800);
+  ok(saved?.sets[0]?.switch && saved.sets[0].switch.start === false, "saved: " + JSON.stringify(saved?.sets[0]?.switch));
   const r0 = saved?.sets[0]?.rules[0];
   ok(r0?.switch?.auto === true && r0.switch.start === true, "saved with the layout: " + JSON.stringify(r0?.switch));
 }

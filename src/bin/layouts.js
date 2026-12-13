@@ -53,7 +53,9 @@ export const LY_SETTLE = 0.5;
  */
 export const LY_AUTO_GRACE_MS = 5000;
 /** A layout switch's entity id: "lysw_" + the layout's id without "ly_" (≤ 45 characters). */
-export const layoutSwitchId = (ruleId) => ("lysw_" + String(ruleId).replace(/^ly_/, "")).slice(0, 45); // seconds the conditions must point at a new layout before it changes
+export const layoutSwitchId = (ruleId) => ("lysw_" + String(ruleId).replace(/^ly_/, "")).slice(0, 45);
+/** The switch back to a Smart Layout's default screen: "lysw_" + its id without "ls_" + "_home". */
+export const homeSwitchId = (setId) => ("lysw_" + String(setId).replace(/^ls_/, "")).slice(0, 40) + "_home"; // seconds the conditions must point at a new layout before it changes
 /** The Memory value a Smart Layout follows, from its activity's name: "Watch TV" → "watch_tv_layout". */
 export const layoutVar = (name) => `${String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "smart"}_layout`;
 const SET_RE = /^ls_[a-z0-9_]{1,40}$/;
@@ -127,7 +129,9 @@ export function validateLayouts(body, ctx = {}) {
     varsUsed.add(vname);
     const settle = s?.settle === undefined ? LY_SETTLE : Number(s.settle);
     if (!Number.isFinite(settle) || settle < 0 || settle > 60) errors.push(`${sat}: wait before changing must be 0 to 60 seconds`);
-    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, var: vname, ...(vname && s?.varAuto ? { varAuto: true } : {}), rules };
+    // a switch on the remote back to the default activity's own screen (it's a menu): start = turn it on if it's off
+    const home = s?.switch && typeof s.switch === "object" ? { start: !!s.switch.start } : null;
+    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, var: vname, ...(vname && s?.varAuto ? { varAuto: true } : {}), ...(home ? { switch: home } : {}), rules };
   });
   return { errors, cfg: { sets } };
 }
@@ -277,7 +281,7 @@ export class LayoutSet {
         if (w === this.manual.target || now() >= this.manual.release) { this.manual = null; this.backToAuto(); }
         else target = this.manual.target;
       } else if (this.manual.win === w) target = this.manual.target; // picked by hand: holds until the conditions change
-      else this.manual = null;
+      else { this.manual = null; this.backToAuto(); } // the conditions changed: automatic again (the Memory value says auto)
     }
     if (target === this.current && this.swapping === null) {
       // picked "then back to automatic" while that layout is already showing: nothing to start, so from now
@@ -547,7 +551,7 @@ export class SmartLayouts {
     try { d = readJson(this.file); } catch { return; } // first start
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
-    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, var: typeof s.var === "string" ? s.var : "", ...(s.varAuto ? { varAuto: true } : {}), ...(s.power === "custom" ? { power: "custom" } : {}),
+    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, var: typeof s.var === "string" ? s.var : "", ...(s.varAuto ? { varAuto: true } : {}), ...(s.switch ? { switch: s.switch } : {}), ...(s.power === "custom" ? { power: "custom" } : {}),
       rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", ...(r.switch ? { switch: r.switch } : {}), start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {
@@ -669,6 +673,8 @@ export class SmartLayouts {
   /** The layouts with a switch on the remote: [{ id (entity), set, rule, name, auto, start }]. */
   switches() {
     const out = [];
+    // the default activity's own screen: held whatever the conditions say, until you leave it (then automatic)
+    for (const s of this.sets) if (s.cfg.switch) out.push({ id: homeSwitchId(s.id), set: s.id, rule: "", name: s.base(), auto: false, start: !!s.cfg.switch.start, stage: s.cfg.stage });
     for (const s of this.sets) for (const r of s.cfg.rules) if (r.switch) out.push({ id: layoutSwitchId(r.id), set: s.id, rule: r.id, name: s.label(r.id), auto: r.switch.auto !== false, start: !!r.switch.start, stage: s.cfg.stage });
     return out;
   }

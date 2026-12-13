@@ -189,6 +189,20 @@ ly.o.onAuto = null;
   stage().state = "ON"; S().lastSwap = 0; await ly.refresh(); await ly.busyP;
   ok(S().current === "ly_zidoo", "…and Zidoo shows once Watch TV is on");
   S().manual = null; delete keep.switch; S().lastSwap = 0; E.avr.source = "Roku"; await ly.refresh(); await ly.busyP;
+  // the default screen's switch (a menu): held whatever the conditions say, until they change; then automatic
+  ok(validateLayouts({ sets: [{ id: "ls_tv", name: "Watch TV", stage: "uc.main.living", settle: 0, switch: { start: true }, rules: [ROKU] }] }).cfg.sets[0].switch?.start === true, "the default screen's switch is kept when saved");
+  S().cfg.switch = { start: false };
+  const home = ly.switches().find((w) => w.rule === "");
+  ok(home?.id === "lysw_tv_home" && home.name === "Watch TV" && !home.auto, "a switch named after the default activity: " + JSON.stringify(home));
+  let autosH = 0; ly.o.onAuto = () => autosH++;
+  ok(S().current === "ly_roku", "start: Roku showing (the receiver's on Roku)");
+  await ly.pressSwitch("lysw_tv_home"); await ly.busyP;
+  ok(S().current === "" && S().manual?.target === "", "pressed: Watch TV's own screen, though the receiver's still on Roku");
+  S().lastSwap = 0; await ly.refresh(); await ly.refresh();
+  ok(S().current === "" && autosH === 0, "it stays there (a menu) while the conditions stay the same");
+  E.avr.source = "Zidoo"; S().lastSwap = 0; await ly.refresh(); await ly.busyP;
+  ok(S().current === "ly_zidoo" && !S().manual && autosH === 1, "you leave it (the receiver to Zidoo): automatic again, the Memory value says auto");
+  ly.o.onAuto = null; delete S().cfg.switch;
 }
 
 // ---- a Smart Control that starts the activity and then picks a layout ----

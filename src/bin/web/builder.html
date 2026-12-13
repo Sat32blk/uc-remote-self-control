@@ -4646,10 +4646,10 @@ const lyStepsOut = (list) => (list || []).map(stepOut);
 const lySeqSteps = (seq) => (seq || []).map((x) => (x?.type === "delay" ? { delay: Number(x.delay) || 0 } : x?.type === "command" && x.command?.entity_id ? { cmd: x.command.cmd_id, entity: x.command.entity_id, ...(x.command.params && Object.keys(x.command.params).length ? { params: x.command.params } : {}) } : null))
   .filter(Boolean).map((a) => stepIn(a, {}));
 const lyAct = (id) => LY.acts.find((a) => a.id === id) || null;
-const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", var: typeof s.var === "string" ? s.var : undefined, varAuto: !!s.varAuto,
+const lyIn = (v) => (v.sets || []).map((s) => ({ id: s.id, name: s.name, stage: s.stage || "", var: typeof s.var === "string" ? s.var : undefined, varAuto: !!s.varAuto, switch: s.switch ? { start: !!s.switch.start } : null,
   rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, ...(r.if === "manual" ? { join: "all", conds: [] } : awCondsIn(r.if)), from: r.from, mode: r.mode === "controls" ? "controls" : "steps", legacy: r.mode === "devices", noStop: !Array.isArray(r.stop), ends: r.ends || "back", switch: r.switch ? { auto: r.switch.auto !== false, start: !!r.switch.start } : null, start: lySteps(r.start ?? r.enter), stop: lySteps(r.stop) })) }));
 function lyOut() {
-  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, var: (s.var || "").trim(), ...(s.varAuto && (s.var || "").trim() ? { varAuto: true } : {}), rules: s.rules.map((r) => {
+  return { sets: LY.sets.map((s) => ({ id: s.id, name: lyActName(s.stage) || s.name, stage: s.stage, var: (s.var || "").trim(), ...(s.varAuto && (s.var || "").trim() ? { varAuto: true } : {}), ...(s.switch ? { switch: { start: !!s.switch.start } } : {}), rules: s.rules.map((r) => {
     const conds = r.conds.map(condOut);
     return { id: r.id, name: (r.from ? lyLayoutName(r.from) : r.name).trim(), if: conds.length === 0 ? "manual" : conds.length === 1 ? conds[0] : { [r.join]: conds }, from: r.from, mode: r.mode, ends: r.ends, ...(r.switch ? { switch: { auto: r.switch.auto !== false, start: !!r.switch.start } } : {}),
       start: r.mode === "steps" ? lyStepsOut(r.start) : [], stop: r.mode === "steps" ? lyStepsOut(r.stop) : [] };
@@ -4801,6 +4801,20 @@ function lySwitchRow(s, r, id) {
     opt("auto", "back to automatic after its start steps", "Once its start steps are done, the conditions decide again (when they agree with it, or after 5 s)"),
     opt("start", `turn ${lyBase(s)} on if it's off`, `Pressed while ${lyBase(s)} is off: start it, then show this layout`));
 }
+/**
+ * A switch on the remote back to the default activity's own screen (when it's used as a menu): it stays there
+ * whatever the conditions say, until you leave it; then layouts are automatic again.
+ */
+function lyHomeSwitchRow(s) {
+  const on = !!s.switch, sw = s.switch || { start: false };
+  return el("div", { class: "row lyswitch" + (on ? " on" : ""), style: "margin-top:10px" },
+    el("label", { class: "lytoggle", title: `A button on the remote that shows ${lyBase(s)}'s own screen` },
+      el("input", { type: "checkbox", role: "switch", id: "ly-home-sw", "aria-label": "Switch back to the default screen", checked: on, on: { change: (e) => { s.switch = e.target.checked ? { start: false } : null; renderLY(); } } }),
+      el("span", { class: "lytrack", "aria-hidden": "true" }), " ", el("b", {}, "Switch on the remote"), on ? el("span", { class: "hint" }, ` “${lyBase(s)}”`) : ""),
+    el("span", { class: "hint" }, `back to ${lyBase(s)}'s own screen (a menu): it stays there whatever the conditions say; when you leave it, layouts are automatic again`),
+    el("label", { class: "chk", title: `Pressed while ${lyBase(s)} is off: start it` }, el("input", { type: "checkbox", id: "ly-home-sw-start", checked: !!sw.start, disabled: !on,
+      on: { change: (e) => { s.switch.start = e.target.checked; lyDirtyBar(); } } }), ` turn ${lyBase(s)} on if it's off`));
+}
 function lyCard(s, r, i) {
   const id = `ly${LY.at}-${i}`, stages = new Set(LY.sets.map((x) => x.stage));
   const one = LY.acts.filter((a) => a.pages === 1 && !stages.has(a.id));
@@ -4882,6 +4896,7 @@ function renderLY() {
     const step1 = el("section", { class: "card awstep lystep" }, el("h2", {}, el("span", { class: "awnum" }, "1"), " The default activity"),
       el("div", { class: "fields" }, field("ly-stage", "Activity you open (one page)", stageSel),
         el("button", { type: "button", class: "small ghost", title: "Read your activities again", on: { click: () => lyLoad(true) } }, "Reload activities")),
+      s.stage ? lyHomeSwitchRow(s) : "",
       // advanced, folded away: for activities built to be used as layouts (their own buttons jump to another layout)
       s.stage ? lyDetails(s.id + ":adv", false, "Advanced: jump to a layout with a Memory value",
         el("p", { class: "hint" }, "For activities designed and built to be used as layouts here: a button on one of them can jump straight to another layout."),
