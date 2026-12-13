@@ -3910,7 +3910,10 @@ function irTabVals(d, vals, saved) {
   const absVol = (vals.volume || []).filter((c) => c.m.to != null).length >= 2;
   // a counted volume always has a range (older devices: from their volume options)
   if (vals.volume && !absVol && !d.ranges.volume) d.ranges.volume = { name: "Volume", min: 0, max: d.opts?.volMax || 100, step: d.opts?.volStep || 1 };
-  const keys = [...new Set([...Object.keys(vals), ...Object.keys(d.ranges).filter((k) => !(k === "volume" && absVol))])];
+  // ranges: shown when a kept command counts them, or when no command uses them yet (added by hand);
+  // a range whose commands are all left out (a speaker level in "Rarely used") stays hidden until they're kept
+  const usedBy = (k) => d.cmds.some((c) => c.m?.v === k);
+  const keys = [...new Set([...Object.keys(vals), ...Object.keys(d.ranges).filter((k) => !(k === "volume" && absVol) && (vals[k] || !usedBy(k)))])];
   const order = (k) => { const i = Object.keys(IR_VALUES).indexOf(k); return i < 0 ? 100 : i; };
   const setVal = (k, to) => irDo("Saving…", async () => { const r = await irApi("/set", { id: saved.id, v: k, to }); const i = IR.devices.findIndex((x) => x.id === r.id); IR.devices[i] = r; irSay(to === "" ? `${irName(d, k)} set to unknown.` : `${irName(d, k)} set to ${r.vals?.[k] ?? to} (nothing was sent).`); });
   const cards = keys.sort((a, b) => order(a) - order(b)).map((k) => {

@@ -28,6 +28,7 @@
 //   { "delay": 500 }                                        ms
 //   { "wait_until": COND, "timeout": 8000, "on_timeout": "stop" | "continue" }
 //   { "set_var": "night", "to": "on" }
+//   { "layout": "ls_…", "to": "ly_…", "then": "auto" }      Smart Layout: show a layout; then: back to automatic once its start steps are done
 //   { "save_settings": "night" } / { "restore_settings": "night" }
 //     remember / put back the remote's backlight, display, sound and haptic settings
 //   { "show": "alert", "title": "Washer", "text": "done", "camera": "camera.door", "buttons": [{ "label": "Lights on", "run": "smart_x" }] }
@@ -132,6 +133,7 @@ export function vActions(list, path, errs, ctx) {
     } else if ("layout" in a) {
       if (typeof a.layout !== "string" || !/^ls_[a-z0-9_]{1,40}$/.test(a.layout)) errs.push(`${p}.layout: pick a Smart Layout`);
       if (!(a.to === "" || ["next", "prev", "auto"].includes(a.to) || (typeof a.to === "string" && /^ly_[a-z0-9_]{1,40}$/.test(a.to)))) errs.push(`${p}.to: pick a layout, next, prev, auto or "" (the default one)`);
+      if (a.then !== undefined && a.then !== "auto") errs.push(`${p}.then: "auto" (back to automatic once the layout's start steps are done) or leave it out`);
     } else if (!("stop" in a)) {
       errs.push(`${p}: unknown step (use cmd, self, page, display, show, layout, delay, wait_until, set_var, save_settings, restore_settings, run or stop)`);
     }

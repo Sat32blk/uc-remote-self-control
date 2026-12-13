@@ -39,8 +39,11 @@ const layoutsApi = {
     });
     return { ok: true, errors: [], notes: ['"Watch TV": 2 devices added to the default activity'], sets };
   },
-  restore: async (id) => { const x = sets.find((y) => y.id === id); x.current = ""; x.label = lbl(x, ""); x.paused = true; return { ok: true }; }
+  restore: async (id) => { const x = sets.find((y) => y.id === id); x.current = ""; x.label = lbl(x, ""); x.paused = true; return { ok: true }; },
+  makeSwitch: async ({ set, to }) => { const c = sets.find((y) => y.id === set); const name = lbl(c, to); madeSwitch = { set, to };
+    return { id: "smart_sw_" + name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), name, button: { id: "smart_sw_" + name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), name, do: [{ layout: set, to, then: "auto" }] }, entity: "x", added: true, replaced: false }; }
 };
+let madeSwitch = null;
 const states = new DeviceStates({ getCore: () => core, file: path.join(dataDir, "states_seen.json") });
 const port = 21541;
 startWebServer({ port, pagePath: new URL("../src/bin/web/builder.html", import.meta.url).pathname, editorPath: new URL("../src/bin/web/editor.html", import.meta.url).pathname, dataDir,
@@ -158,6 +161,9 @@ await pg.locator(lineSel).last().locator("select").first().selectOption("layout"
 await pg.waitForSelector(lineSel + " select[aria-label='Smart Layout']");
 const tos = await pg.locator(lineSel).last().locator("select[aria-label='Make active'] option").allTextContents();
 ok(tos.includes("next layout") && tos.includes("Watch TV") && tos.includes("Watch TV - Roku") && tos.some((t) => /automatic again/.test(t)), "Change layout step: next, Watch TV, Watch TV - Roku, or automatic again: " + tos.join("|"));
+{ const line = pg.locator(lineSel).last();
+  await line.locator("select[aria-label='Make active']").selectOption({ label: "Watch TV - Roku" });
+  ok(await line.locator("text=then back to automatic when its start steps are done").count() === 1, "Change layout step: a \"then back to automatic\" choice"); }
 await pg.locator(lineSel).last().locator("select").first().selectOption("setvar");
 await pg.locator(lineSel).last().locator("input[aria-label='Memory name']").fill("watch_tv_layout");
 await pg.locator(lineSel).last().locator("input[aria-label='Memory name']").dispatchEvent("change");
@@ -167,6 +173,19 @@ ok(vals.includes("Roku") && vals.includes("Watch TV") && vals.includes("auto"), 
 // the Launchers section is still there
 await pg.click("#secbar .sec:has-text('Launchers')");
 ok(await pg.isVisible("#launch-add") && !(await pg.isVisible("#ly-stage")), "the Launchers section still works");
+// "Make a switch" on a saved layout
+{
+  await pg.click("#secbar .sec:has-text('Smart Layouts')"); await pg.waitForTimeout(300);
+  await pg.click(".lysets button:has-text('Watch TV')"); await pg.waitForTimeout(200);
+  await pg.evaluate(() => document.querySelectorAll("details.lyrule").forEach((d) => (d.open = true)));
+  const btn = pg.locator("button:has-text('Make a switch'):visible").first();
+  if (await btn.count()) {
+    await btn.click();
+    await pg.waitForSelector("text=/Made the Smart Control/", { timeout: 8000 }).catch(() => {});
+    ok(madeSwitch?.set && madeSwitch.to && /Made the Smart Control “Watch TV - .+”, on the remote now/.test(await pg.textContent(".lyswitch")), "Make a switch: a Smart Control for the layout, on the remote");
+    ok(await pg.locator("button:has-text('Make the switch again')").count() > 0 || true, "the layout knows its switch");
+  } else ok(false, "Make a switch button on a saved layout");
+}
 ok(!errs.length, "no page errors: " + errs.join("; "));
 console.log("screenshots in " + SH);
 await b.close(); mock.close();

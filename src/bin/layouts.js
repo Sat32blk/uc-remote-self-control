@@ -45,7 +45,13 @@ import { freeSpot } from "./returnbtn.js";
 
 export const LY_LIMITS = { sets: 8, rules: 12, steps: 30, name: 40 };
 export const LY_MIN_SWAP_MS = Number(process.env.UC_SELF_LY_SWAP_MS ?? 500);
-export const LY_SETTLE = 0.5; // seconds the conditions must point at a new layout before it changes
+export const LY_SETTLE = 0.5;
+/**
+ * A pick "then back to automatic": once the layout's start steps are done, the conditions decide again, as soon
+ * as they agree with the picked layout (its start steps usually make them: the receiver is now on PS4) or after
+ * this long at the latest, so a device that reports its change a moment late doesn't bounce the layout back.
+ */
+export const LY_AUTO_GRACE_MS = 5000; // seconds the conditions must point at a new layout before it changes
 /** The Memory value a Smart Layout follows, from its activity's name: "Watch TV" → "watch_tv_layout". */
 export const layoutVar = (name) => `${String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "smart"}_layout`;
 const SET_RE = /^ls_[a-z0-9_]{1,40}$/;
@@ -116,7 +122,7 @@ export function validateLayouts(body, ctx = {}) {
     varsUsed.add(vname);
     const settle = s?.settle === undefined ? LY_SETTLE : Number(s.settle);
     if (!Number.isFinite(settle) || settle < 0 || settle > 60) errors.push(`${sat}: wait before changing must be 0 to 60 seconds`);
-    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, var: vname, rules };
+    return { id, name: sname, stage, settle: Number.isFinite(settle) ? Math.max(0, Math.min(60, settle)) : LY_SETTLE, var: vname, ...(vname && s?.varAuto ? { varAuto: true } : {}), rules };
   });
   return { errors, cfg: { sets } };
 }
@@ -260,10 +266,19 @@ export class LayoutSet {
     if (lost.length && this.swapping === null) { this.pending = null; this.status.wait = null; return; }
     let target = win ? win.id : cur?.ends === "stay" ? cur.id : "";
     if (this.manual) {
-      if (this.manual.win === (win?.id ?? "")) target = this.manual.target; // picked by hand: holds until the conditions change
+      const w = win?.id ?? "";
+      if (this.manual.release) {
+        // "then back to automatic": the start steps are done; the conditions take over once they agree (or time's up)
+        if (w === this.manual.target || now() >= this.manual.release) { this.manual = null; this.backToAuto(); }
+        else target = this.manual.target;
+      } else if (this.manual.win === w) target = this.manual.target; // picked by hand: holds until the conditions change
       else this.manual = null;
     }
-    if (target === this.current && this.swapping === null) { this.pending = null; this.status.wait = null; return; }
+    if (target === this.current && this.swapping === null) {
+      // picked "then back to automatic" while that layout is already showing: nothing to start, so from now
+      if (this.manual?.auto && !this.manual.release) this.manual.release = now() + LY_AUTO_GRACE_MS;
+      this.pending = null; this.status.wait = null; return;
+    }
     const t = now();
     // the conditions must point at the new layout for a moment first (not for a pick, or to finish a cut-off swap)
     const settle = (this.cfg.settle ?? LY_SETTLE) * 1000;
@@ -430,6 +445,8 @@ export class LayoutSet {
         await run(`${this.label(target)}: starting`, await this.skipOn(core, start, new Set(stepsOn(aStart))));
       }
 
+      // a pick "then back to automatic": its start steps are done, the conditions decide again (see LY_AUTO_GRACE_MS)
+      if (this.manual?.auto && this.manual.target === target && !this.manual.release) this.manual.release = now() + LY_AUTO_GRACE_MS;
       this.status = { ...this.status, error: notes.length ? notes.join("; ") : null, at: new Date(now()).toISOString(), ms };
       this.status.history = [{ at: this.status.at, to: this.label(target), why, ms }, ...(this.status.history || [])].slice(0, 6);
       log(`smart layouts: ${this.cfg.name} → ${target || "default"} (${why}) in ${ms} ms${notes.length ? "; " + notes.join("; ") : ""}`);
@@ -464,7 +481,13 @@ export class LayoutSet {
   }
 
   /** A "Change layout" step: to = a layout id, "" (the default one), "next", "prev" or "auto" (follow the conditions again). */
-  async pick(to, test) {
+  /** Back to the conditions after a "then back to automatic" pick: the Memory value says auto again too. */
+  backToAuto() {
+    try { this.o.onAuto?.(this); } catch {}
+    this.o.log?.(`smart layouts: ${this.cfg.name}: back to automatic`);
+  }
+
+  async pick(to, test, { thenAuto = false } = {}) {
     const ids = ["", ...this.cfg.rules.map((r) => r.id)];
     if (to === "auto") { this.manual = null; this.paused = false; return `${this.cfg.name}: layouts follow the conditions again`; }
     let target = to;
@@ -476,9 +499,9 @@ export class LayoutSet {
     const cache = new Map();
     let win = "";
     for (const r of this.cfg.rules) if (await matches(r, test, cache)) { win = r.id; break; }
-    this.manual = { target, win };
+    this.manual = { target, win, ...(thenAuto ? { auto: true } : {}) };
     this.paused = false;
-    return this.label(target);
+    return this.label(target) + (thenAuto ? ", then back to automatic" : "");
   }
 
   /** "Put the default back": the default layout now, and no swaps until the default activity is turned off. */
@@ -489,7 +512,7 @@ export class LayoutSet {
   }
 
   view() {
-    return { ...this.cfg, current: this.current, swapping: this.swapping, paused: this.paused, manual: this.manual?.target ?? null,
+    return { ...this.cfg, current: this.current, swapping: this.swapping, paused: this.paused, manual: this.manual?.target ?? null, manualAuto: !!this.manual?.auto,
       label: this.label(this.current), labels: Object.fromEntries(["", ...this.cfg.rules.map((r) => r.id)].map((id) => [id, this.label(id)])),
       snap: this.snap ? { name: this.snap.name, at: this.snap.at, on: this.snap.on } : null, status: this.status };
   }
@@ -504,10 +527,10 @@ export class SmartLayouts {
    * @param o.canBg      () => boolean   the remote knows page backgrounds (firmware 2.14+)
    * @param o.busy       (activity) => string|null   why an activity can't be a default one (another feature rewrites its page)
    */
-  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, prefix = "self_control.main.", now = () => Date.now(), log = () => {}, warn = () => {} }) {
+  constructor({ getCore, test, runSteps = null, onScreen = () => null, file, canBg = () => false, busy = () => null, prefix = "self_control.main.", now = () => Date.now(), onAuto = null, log = () => {}, warn = () => {} }) {
     this.file = file;
     this.busy = busy;
-    this.o = { getCore, test, runSteps, onScreen, canBg, prefix, now, log, warn, save: () => this.save(), again: () => this.refresh() };
+    this.o = { getCore, test, runSteps, onScreen, canBg, prefix, now, onAuto, log, warn, save: () => this.save(), again: () => this.refresh() };
     this.sets = [];
     this.busyP = Promise.resolve();
     this.soon = null;
@@ -519,7 +542,7 @@ export class SmartLayouts {
     try { d = readJson(this.file); } catch { return; } // first start
     // 1.7.0-dev12 kept one Smart Layout at the top level
     const list = Array.isArray(d?.sets) ? d.sets : d?.stage ? [{ id: "ls_1", name: d.snap?.name || "Smart Layout", ...d }] : [];
-    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, var: typeof s.var === "string" ? s.var : "", ...(s.power === "custom" ? { power: "custom" } : {}),
+    this.sets = list.map((s) => new LayoutSet({ id: s.id, name: s.name, stage: s.stage, settle: Number.isFinite(s.settle) ? s.settle : LY_SETTLE, var: typeof s.var === "string" ? s.var : "", ...(s.varAuto ? { varAuto: true } : {}), ...(s.power === "custom" ? { power: "custom" } : {}),
       rules: (s.rules || []).map((r) => ({ id: r.id, name: r.name, if: r.if, from: r.from, mode: r.mode || "steps", ends: r.ends || "back", start: r.start || r.enter || [], stop: r.stop || [] })) }, s, this.o));
   }
   save() {
@@ -633,11 +656,12 @@ export class SmartLayouts {
     else if (v === "" || v === "default" || v === base) to = "";
     else to = s.cfg.rules.find((r) => r.name.toLowerCase() === v || s.label(r.id).toLowerCase() === v)?.id;
     if (to === undefined) throw new Error(`${s.base()} has no layout "${value}" (use ${[s.base(), ...s.cfg.rules.map((r) => r.name)].join(", ")} or auto)`);
-    return this.pick(s.id, to);
+    // (the Smart Layout's option: a jump goes back to automatic once its start steps are done)
+    return this.pick(s.id, to, { thenAuto: to !== "auto" && !!s.cfg.varAuto });
   }
 
   /** A "Change layout" step. Returns what it did. */
-  async pick(id, to) {
+  async pick(id, to, opts = {}) {
     const s = this.set(id);
     if (!s) throw new Error(`no Smart Layout ${id}`);
     let off = false;
@@ -646,7 +670,7 @@ export class SmartLayouts {
       off = core ? (await core.get(`/entities/${enc(s.stage)}`).catch(() => null))?.attributes?.state !== "ON" : true;
       if (off) s.waitOn = this.o.now(); // e.g. a Smart Control that starts the activity, then picks a layout
     }
-    const said = await s.pick(to, this.o.test);
+    const said = await s.pick(to, this.o.test, opts);
     s.lastSwap = 0; // a button press shouldn't wait
     this.refresh();
     if (off) return `${said} (when ${s.base()} is on)`;

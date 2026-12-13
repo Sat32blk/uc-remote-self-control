@@ -372,7 +372,7 @@ const selfApi = {
   // "Change layout" step: picks a Smart Layout's layout by hand
   async layout(a) {
     if (!smartLayouts) throw new Error("Smart Layouts not ready");
-    return smartLayouts.pick(a.layout, a.to ?? "");
+    return smartLayouts.pick(a.layout, a.to ?? "", { thenAuto: a.then === "auto" });
   },
   async show(a) {
     if (!remotePages) throw new Error("remote pages not ready");
@@ -1823,7 +1823,10 @@ buildAutoWidgetEntities();
 setInterval(() => { if (!standby && core && smart) autoWidgets.refresh(); }, 1000);
 smartLayouts = new SmartLayouts({ getCore: () => core, test: (c, cache) => smart.test(c, cache), runSteps: (label, steps) => smart.runSteps(label, steps), onScreen, file: path.join(api.getConfigDirPath(), "layouts.json"),
   canBg: () => fwAtLeast(webviewFw, "2.14.0"),
-  busy: (act) => (autoWidgets.bases[act] ? "the default activity has Auto Widget spots, which rewrite its page too; remove them or pick another activity" : null), prefix: OWN_PREFIX + ".", log, warn });
+  busy: (act) => (autoWidgets.bases[act] ? "the default activity has Auto Widget spots, which rewrite its page too; remove them or pick another activity" : null), prefix: OWN_PREFIX + ".",
+  // back to automatic after a "then back to automatic" pick: the Smart Layout's Memory value says so too
+  onAuto: (set) => { if (set.cfg.var && smart && smart.vars[set.cfg.var] !== "auto") { smart.vars[set.cfg.var] = "auto"; smart.saveVars(); } },
+  log, warn });
 setInterval(() => { if (!standby && core && smart && smartLayouts.enabled) smartLayouts.refresh(); }, 1000);
 remotePages = new RemotePages({ getCore: () => core, onScreen: () => onScreen(), android: null, smart: () => smart, dataDir: api.getConfigDirPath(), entityPrefix: OWN_PREFIX + ".", log });
 androidApps = new AndroidApps({ dir: api.getConfigDirPath(), picUrl: (dev, pkg) => (publicBase() ? `${publicBase()}/aa/pic/${encodeURIComponent(dev)}/${encodeURIComponent(pkg)}` : ""), onChange: publishAndroid, log, warn });
@@ -2073,7 +2076,39 @@ const webServer = startWebServer({
       log(`smart layouts saved: ${v.cfg.sets.length} Smart Layout(s), ${v.cfg.sets.reduce((n, x) => n + x.rules.length, 0)} layout(s)`);
       return { ok: true, errors: [], notes: r.notes, ...smartLayouts.view() };
     },
-    restore: (id) => smartLayouts.restore(id)
+    restore: (id) => smartLayouts.restore(id),
+    /**
+     * "Make a switch": a Smart Control that shows a layout and then lets the conditions decide again once its
+     * start steps are done ({ layout, to, then: "auto" }); made (or made again) and put on the remote.
+     */
+    makeSwitch: async ({ set, to = "" } = {}) => {
+      const st = smartLayouts.set(set);
+      if (!st) throw Object.assign(new Error("Save the Smart Layout first."), { code: 404 });
+      if (to && !st.rule(to)) throw Object.assign(new Error("Save the layout first."), { code: 404 });
+      const label = st.label(to);
+      const id = ("smart_sw_" + label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")).slice(0, 40).replace(/_+$/, "");
+      let obj;
+      try { obj = JSON.parse(loadRulesText()); } catch { obj = { buttons: [] }; }
+      obj.buttons = Array.isArray(obj.buttons) ? obj.buttons : [];
+      const btn = { id, name: label.slice(0, 40), do: [{ layout: st.id, to, then: "auto" }] };
+      const i = obj.buttons.findIndex((x) => x.id === id);
+      if (i >= 0) obj.buttons[i] = btn; else obj.buttons.push(btn);
+      const v = validateRules(JSON.stringify(obj), selfApi.keys);
+      if (v.errors.length) throw Object.assign(new Error(v.errors.slice(0, 3).join("; ")), { code: 422 });
+      writeText(rulesFile, JSON.stringify(obj, null, 2));
+      initSmart();
+      log(`smart layouts: switch ${id} made for ${label}`);
+      // on the remote too (the integration's new button)
+      let added = false;
+      if (core) {
+        try { await core.get(`/entities/${encodeURI(`${OWN_PREFIX}.${id}`)}`); } catch (e) {
+          if (e.status && e.status !== 404) throw e;
+          try { await core.get(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities?filter=NEW&reload=true&limit=100`); } catch {}
+          try { await core.post(`/intg/instances/${encodeURIComponent(OWN_PREFIX)}/entities`, [id]); added = true; } catch (e2) { warn("smart layouts: switch:", e2.message); }
+        }
+      }
+      return { id, name: btn.name, button: btn, entity: `${OWN_PREFIX}.${id}`, added, replaced: i >= 0 };
+    }
   },
   triggersApi: {
     get: () => ({ triggers: triggers.triggers, view: triggers.view(), limits: TRIGGER_LIMITS, events: eventsLive(), standby }),

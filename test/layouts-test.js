@@ -158,6 +158,23 @@ await ly.pick("ls_tv", ""); await ly.busyP;
 await ly.pick("ls_tv", "auto"); await ly.busyP;
 ok(S().current === "ly_roku", "automatic again: what the conditions pick");
 
+// ---- a pick "then back to automatic" (a smart switch): the conditions decide again after its start steps ----
+let autos = 0; ly.o.onAuto = () => autos++;
+said = await ly.pick("ls_tv", "ly_zidoo", { thenAuto: true }); await ly.busyP;
+ok(S().current === "ly_zidoo" && S().manual?.auto && S().manual.release > 0 && /then back to automatic/.test(said), "switch to Zidoo, then back to automatic: shown, start steps done, waiting for the conditions");
+S().lastSwap = 0; await ly.refresh();
+ok(S().current === "ly_zidoo" && S().manual, "the receiver hasn't reported Zidoo yet: stays (no bounce back to Roku)");
+E.avr.source = "Zidoo"; S().lastSwap = 0; await ly.refresh();
+ok(S().current === "ly_zidoo" && !S().manual && autos === 1, "the receiver says Zidoo: back to automatic (the Memory value says auto)");
+E.avr.source = "Roku"; S().lastSwap = 0; await ly.refresh();
+ok(S().current === "ly_roku", "automatic: the receiver to Roku changes the layout again");
+await ly.pick("ls_tv", "ly_zidoo", { thenAuto: true }); await ly.busyP;
+S().manual.release = Date.now() - 1; S().lastSwap = 0; await ly.refresh();
+ok(S().current === "ly_roku" && !S().manual && autos === 2, "the conditions never agree: after the grace time, back to automatic (Roku)");
+await ly.pick("ls_tv", "ly_roku", { thenAuto: true }); await ly.busyP; S().lastSwap = 0; await ly.refresh(); await ly.refresh();
+ok(S().current === "ly_roku" && !S().manual && autos === 3, "switch to the layout already showing (and the conditions agree): nothing to start, automatic at once");
+ly.o.onAuto = null;
+
 // ---- a Smart Control that starts the activity and then picks a layout ----
 stage().state = "OFF"; E.avr.source = "TV"; await ly.refresh();
 ok(S().current === "", "off: Watch TV");
@@ -270,6 +287,14 @@ ok(seqEntities(seqOf("uc.main.roku").on).join() === "tv,roku,avr", "the devices 
   ok(V().current === "", "set it to Watch TV: its own layout");
   await eng.run("smart_auto"); await lyV.busyP;
   ok(V().current === "ly_roku", "set it to auto: the conditions decide again (Roku)");
+  // the Smart Layout's option: a Memory value jump goes back to automatic after the start steps
+  V().cfg.varAuto = true;
+  await eng.run("smart_z"); await lyV.busyP;
+  ok(V().current === "ly_zidoo" && V().manual?.auto && V().manual.release > 0, "with \"back to automatic\" on: set it to Zidoo, shown, then waiting for the conditions");
+  V().manual.release = Date.now() - 1; V().lastSwap = 0; await lyV.refresh();
+  ok(V().current === "ly_roku" && !V().manual, "…back to automatic after the start steps");
+  V().cfg.varAuto = false;
+  ok(validateLayouts({ sets: [{ id: "ls_a", name: "A", stage: "uc.main.living", var: "a_layout", varAuto: true, rules: [] }] }).cfg.sets[0].varAuto === true, "the option is kept when saved");
   res = await eng.run("smart_bad");
   ok(/has no layout "Netflix"/.test(res) && V().current === "ly_roku", "a value that isn't a layout says so and changes nothing: " + res);
   const before = V().current; await eng.run("smart_other"); await lyV.busyP;
