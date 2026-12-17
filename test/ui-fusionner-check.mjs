@@ -41,6 +41,12 @@ const picFile = path.join(SH, "sofa.png"); fs.writeFileSync(picFile, Buffer.from
 const w = MOCK.S.activities["uc.main.watch"];
 w.pages[0].items = []; w.pages[0].grid = { width: 2, height: 2 };
 await open();
+// the screen is the remote's 480 × 854 with square cells 480 ÷ columns wide from 105 px down, as Image Fusionner draws
+// its backgrounds; a picture of its own fills its cell (tiles touching)
+w.pages[0].items = [{ type: "icon", location: { x: 1, y: 1 }, size: { width: 1, height: 1 }, icon: "custom:netflix.png" }]; await open();
+const geo = await pg.evaluate(() => { const s = document.querySelector(".screen").getBoundingClientRect(), r = document.querySelector("#grid .item").getBoundingClientRect(), k = 480 / s.width; return [s.height * k, (r.left - s.left) * k, (r.top - s.top) * k, r.width * k, r.height * k].map((v) => Math.round(v)); });
+ok(JSON.stringify(geo) === JSON.stringify([854, 240, 345, 240, 240]), "2 × 2 page: the picture at r2c2 covers 240,345 – 480,585 of 480 × 854: " + JSON.stringify(geo));
+w.pages[0].items = []; await open();
 await pg.evaluate(async () => {
   const c = document.createElement("canvas"); c.width = c.height = 8; const g = c.getContext("2d"); g.fillStyle = "#c33"; g.fillRect(0, 0, 8, 8);
   const blob = await new Promise((r) => c.toBlob(r, "image/png"));
@@ -49,9 +55,6 @@ await pg.evaluate(async () => {
   const rec = { root: "Image_Fusionner", path: FUS.path(), at: Date.now(), tiles: [f("remote_r1c1-black-power.png"), f("remote_r1c2-transparent.png"), f("remote_r2c1-transparent.png"), f("remote_r2c2-black-home.png")], left: [], empty: [] };
   await FUS.save(rec); FUS.use(rec); setLib("fus"); FUS_OPEN = { "Remote/black": true }; renderFus();
 });
-// a 2 × 2 page fills the screen like on the remote (wide, tall buttons), not 4 × 6-size squares in a corner
-const gs = await pg.$eval("#grid", (g) => [g.getBoundingClientRect().width, g.getBoundingClientRect().height, getComputedStyle(g).gridTemplateRows]);
-ok(gs[0] > 240 && gs[1] > 360, "2 × 2 grid fills the screen area: " + JSON.stringify(gs));
 await pg.waitForSelector("#fus-list .fus-tile.clear");
 ok((await pg.$$eval("#fus-list .fus-tile.clear", (x) => x.length)) === 2 && (await pg.$$eval("#fus-list .fus-tile:not(.clear) img", (x) => x.length)) === 2, "placeholders are shown as empty spots, the real tiles as pictures");
 await pg.click("#fus-list .fus-add");

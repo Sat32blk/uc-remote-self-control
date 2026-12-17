@@ -91,7 +91,12 @@ input[type=number]{width:70px}
 /* Remote 3 (dark grey): glass front with the screen, keys below, brushed metal at the bottom */
 .r3{width:318px;border-radius:30px;overflow:hidden;background:#161618;padding:12px 12px 0;box-shadow:0 18px 40px rgba(0,0,0,.28),inset 0 0 0 1.5px #3a3b3f;position:relative}
 .r3 .glass{background:#0a0a0b;border-radius:20px;padding:10px 10px 12px;box-shadow:inset 0 0 0 1px #232326}
-.screen{background:#000;border-radius:12px;padding:12px 10px 10px;display:flex;flex-direction:column;gap:10px}
+/* the screen at the remote's own proportions (480 × 854): title area 105 px, then the grid of square cells
+   480 ÷ columns wide over the full width (as Image Fusionner draws its backgrounds), page dots at the bottom */
+.screen{background:#000;border-radius:12px;position:relative;display:block;width:100%;aspect-ratio:480/854;overflow:hidden}
+.screen>.scrtop{position:absolute;left:0;right:0;top:0;height:calc(100% * 105 / 854);padding:0 12px;box-sizing:border-box}
+.screen>.grid{position:absolute;left:0;top:calc(100% * 105 / 854);width:100%}
+.screen>.dots{position:absolute;left:0;right:0;bottom:calc(100% * 8 / 854);padding:0}
 .scrtop{display:flex;justify-content:space-between;align-items:center;color:#f3f4f6;font-size:14px;padding:0 4px}
 .scrtop .x{width:22px;height:22px;border-radius:11px;background:#3a3a3e;color:#cfd1d4;display:flex;align-items:center;justify-content:center;font-size:12px}
 .dots{display:flex;justify-content:center;gap:5px;padding-top:2px}
@@ -143,8 +148,14 @@ button.slider::before{content:"";width:82%;height:3px;border-radius:2px;backgrou
 .framed .edtop .edhead .sub{font-size:12px;margin:0}
 .framed #piccount{display:none}
 .framed .wrap{padding-bottom:4px}
-.grid{position:relative;display:grid;gap:6px}
-.cell{border:1.5px dashed #2a2a2e;border-radius:10px;background:#0d0d0f}
+.grid{position:relative;display:grid;gap:0}
+.cell{border:1.5px dashed #2a2a2e;border-radius:10px;background:#0d0d0f;margin:3px}
+.grid>.item{margin:3px}
+.grid>.item.full{margin:0;padding:0;border:0;border-radius:0;background:transparent}
+.grid>.item.full.sel{outline:2px solid #f59e0b;outline-offset:-2px}
+/* with a page background the remote shows it through empty spots and around picture buttons */
+.screen.hasbg .cell{background:rgba(0,0,0,.12);border-color:rgba(255,255,255,.22)}
+.screen.hasbg .item.icon:not(.sel){background:transparent;border-color:transparent}
 .grid.drag .cell{border-color:#5b4a3a}
 .cell.hint{background:rgba(194,87,12,.28);border-color:var(--acc)}
 .cell.bad{background:rgba(180,35,24,.35);border-color:var(--err)}
@@ -1561,7 +1572,7 @@ function cellFromEvent(e) {
     if (it) { const found = pg.items.find((i) => i.id === it.dataset.id); if (found) return { ...found.loc }; }
   }
   const k = r.width / (g.offsetWidth || r.width); // the remote may be drawn smaller to fit the window
-  const cw = (r.width + 6 * k) / pg.grid.w, ch = (r.height + 6 * k) / pg.grid.h;
+  const cw = r.width / pg.grid.w, ch = r.height / pg.grid.h; // (no gaps between cells: buttons sit inside them)
   return { x: Math.max(0, Math.min(pg.grid.w - 1, Math.floor((e.clientX - r.left) / cw))), y: Math.max(0, Math.min(pg.grid.h - 1, Math.floor((e.clientY - r.top) / ch))) };
 }
 const hasFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
@@ -1675,16 +1686,16 @@ function picThumb(p, size) {
 }
 function renderGrid() {
   const pg = page(), g = $("#grid");
-  // like the remote: the grid always fills the screen's button area (4 × 6 = 58 px squares); fewer columns or rows
-  // make wider or taller buttons (a 2 × 3 page has big buttons over the whole screen, not small ones in a corner)
-  const AREA_W = 4 * 58 + 3 * 6, AREA_H = 6 * 58 + 5 * 6;
-  const cw = Math.max(20, Math.floor((AREA_W - 6 * (pg.grid.w - 1)) / pg.grid.w)), ch = Math.max(20, Math.floor((AREA_H - 6 * (pg.grid.h - 1)) / pg.grid.h));
-  const cell = Math.min(cw, ch);
+  // like the remote (and Image Fusionner's backgrounds): square cells 480 ÷ columns wide across the whole screen,
+  // starting 105 px from the top of its 480 × 854; each button sits 3 px inside its cell
+  const W = g.closest(".screen")?.offsetWidth || 274, k = W / 480;
+  const cw = W / pg.grid.w, ch = Math.min(cw, (720 * k) / pg.grid.h);
+  const cell = Math.round(Math.min(cw, ch) - 6);
   $("#view-pages").style.setProperty("--cols", String(pg.grid.w));
   savePicsLayout();
   g.classList.toggle("tiny", cell < 40); // picture windows: as many across as the page
-  g.style.gridTemplateColumns = `repeat(${pg.grid.w}, ${cw}px)`;
-  g.style.gridTemplateRows = `repeat(${pg.grid.h}, ${ch}px)`;
+  g.style.gridTemplateColumns = `repeat(${pg.grid.w}, ${cw.toFixed(2)}px)`;
+  g.style.gridTemplateRows = `repeat(${pg.grid.h}, ${ch.toFixed(2)}px)`;
   g.replaceChildren();
   for (let y = 0; y < pg.grid.h; y++) for (let x = 0; x < pg.grid.w; x++) {
     g.append(el("div", { class: "cell", "data-k": x + "," + y, style: `grid-column:${x + 1};grid-row:${y + 1}`, on: { click: () => {
@@ -1702,7 +1713,13 @@ function renderGrid() {
         dragstart: (e) => { const c = cellFromEvent(e); startDrag(e, { kind: "move", id: it.id, grab: { dx: Math.max(0, c.x - it.loc.x), dy: Math.max(0, c.y - it.loc.y) } }); },
         dragend: endDrag
       } });
-    if (it.type === "icon") node.append(picThumb(picOf(it.icon), Math.max(8, Math.round(cell * 46 / 58)))); // scales with the button, like on the remote
+    if (it.type === "icon") {
+      const p = picOf(it.icon);
+      // a picture of its own fills its whole cell, tiles touching (as the remote and Image Fusionner draw them);
+      // a built-in icon sits on a button
+      if (p?.src) { node.classList.add("full"); node.append(el("img", { src: p.src, alt: "", draggable: "false", style: "width:100%;height:100%;object-fit:fill;display:block" })); }
+      else node.append(picThumb(p, Math.max(8, Math.round((cell + 6) * 0.75))));
+    }
     else if (it.type === "text") node.append(it.text || "Text");
     else if (it.type === "sensor") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "val" }, d ? `${d.value} ${d.unit}` : "–")); }
     else if (it.type === "select") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "box" }, el("span", {}, d?.name || d?.options?.[0] || "–"), el("span", {}, "▾"))); }
@@ -1722,6 +1739,7 @@ function renderGrid() {
   }
   $("#scr-act").textContent = act().name + (act().editable ? "" : " 🔒");
   paintBg(g.closest(".screen"), pg.bg || act().uiBg);
+  g.closest(".screen")?.classList.toggle("hasbg", !!bgOut(pg.bg || act().uiBg));
   const i = act().pages.indexOf(pg);
   $("#dots").replaceChildren(...act().pages.map((_, k) => el("i", { class: k === i ? "on" : "" })));
   renderHw();
@@ -2917,7 +2935,7 @@ function openBackground() {
     const id = "custom:" + fusBgName(t);
     if (BGS.some((x) => x.id === id)) { cur.image = id; st.className = "status"; st.textContent = `${fusBgName(t)} is already on the remote: using it.`; draw(); return; }
     try {
-      const bmp = await createImageBitmap(t.blob), asIs = bmp.width === full[0] && bmp.height === full[1] && t.size <= 1024 * 1024 && !/\.webp$/i.test(t.name);
+      const bmp = await createImageBitmap(t.blob), asIs = bmp.width === 480 && (bmp.height === 854 || bmp.height === 800) && t.size <= 1024 * 1024 && !/\.webp$/i.test(t.name); // (Image Fusionner draws 480 × 854)
       st.className = "status"; st.textContent = asIs ? `Uploading ${t.label} as it is (${bmp.width} × ${bmp.height})…` : `${t.label} is ${bmp.width} × ${bmp.height}${t.size > 1024 * 1024 ? ", over 1 MB" : ""}: making it ${full.join(" × ")} and uploading…`;
       let name, data;
       if (asIs) { name = fusBgName(t); data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1]); fr.readAsDataURL(t.blob); }); }
