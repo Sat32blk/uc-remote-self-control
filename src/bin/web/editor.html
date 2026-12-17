@@ -1675,12 +1675,16 @@ function picThumb(p, size) {
 }
 function renderGrid() {
   const pg = page(), g = $("#grid");
-  const cell = Math.max(20, Math.min(58, Math.floor((256 - 6 * (pg.grid.w - 1)) / pg.grid.w)));
+  // like the remote: the grid always fills the screen's button area (4 × 6 = 58 px squares); fewer columns or rows
+  // make wider or taller buttons (a 2 × 3 page has big buttons over the whole screen, not small ones in a corner)
+  const AREA_W = 4 * 58 + 3 * 6, AREA_H = 6 * 58 + 5 * 6;
+  const cw = Math.max(20, Math.floor((AREA_W - 6 * (pg.grid.w - 1)) / pg.grid.w)), ch = Math.max(20, Math.floor((AREA_H - 6 * (pg.grid.h - 1)) / pg.grid.h));
+  const cell = Math.min(cw, ch);
   $("#view-pages").style.setProperty("--cols", String(pg.grid.w));
   savePicsLayout();
   g.classList.toggle("tiny", cell < 40); // picture windows: as many across as the page
-  g.style.gridTemplateColumns = `repeat(${pg.grid.w}, ${cell}px)`;
-  g.style.gridTemplateRows = `repeat(${pg.grid.h}, ${cell}px)`;
+  g.style.gridTemplateColumns = `repeat(${pg.grid.w}, ${cw}px)`;
+  g.style.gridTemplateRows = `repeat(${pg.grid.h}, ${ch}px)`;
   g.replaceChildren();
   for (let y = 0; y < pg.grid.h; y++) for (let x = 0; x < pg.grid.w; x++) {
     g.append(el("div", { class: "cell", "data-k": x + "," + y, style: `grid-column:${x + 1};grid-row:${y + 1}`, on: { click: () => {
@@ -1698,7 +1702,7 @@ function renderGrid() {
         dragstart: (e) => { const c = cellFromEvent(e); startDrag(e, { kind: "move", id: it.id, grab: { dx: Math.max(0, c.x - it.loc.x), dy: Math.max(0, c.y - it.loc.y) } }); },
         dragend: endDrag
       } });
-    if (it.type === "icon") node.append(picThumb(picOf(it.icon), Math.min(46, cell - 12)));
+    if (it.type === "icon") node.append(picThumb(picOf(it.icon), Math.max(8, Math.round(cell * 46 / 58)))); // scales with the button, like on the remote
     else if (it.type === "text") node.append(it.text || "Text");
     else if (it.type === "sensor") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "val" }, d ? `${d.value} ${d.unit}` : "–")); }
     else if (it.type === "select") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "box" }, el("span", {}, d?.name || d?.options?.[0] || "–"), el("span", {}, "▾"))); }

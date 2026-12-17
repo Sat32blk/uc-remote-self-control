@@ -4466,7 +4466,8 @@ function dspPreviewText(d) {
 }
 function dspPreview(d) {
   const [gc, gr] = dspWH(d.grid, 4, 6), [w, h] = dspWH(d.size);
-  const cell = (256 - (gc - 1) * 5) / gc;
+  // the remote's grid always fills its button area (4 × 6 squares): fewer rows make taller buttons
+  const sq = (256 - 3 * 5) / 4, cell = (6 * sq + 5 * 5 - (gr - 1) * 5) / gr;
   const widget = el("div", { class: "dsp-w", id: "dsp-w", style: `grid-column:1/span ${Math.min(w, gc)};grid-row:1/span ${Math.min(h, gr)};font-size:${dspFont(d)}px` });
   const tiles = Array.from({ length: Math.max(0, gc * gr - Math.min(w, gc) * Math.min(h, gr)) }, () => el("div", { class: "t" }));
   const grid = el("div", { class: "dsp-rgrid", style: `grid-template-columns:repeat(${gc},1fr);grid-auto-rows:${cell.toFixed(1)}px` }, widget, ...tiles);

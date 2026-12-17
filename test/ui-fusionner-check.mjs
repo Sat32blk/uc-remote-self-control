@@ -49,6 +49,9 @@ await pg.evaluate(async () => {
   const rec = { root: "Image_Fusionner", path: FUS.path(), at: Date.now(), tiles: [f("remote_r1c1-black-power.png"), f("remote_r1c2-transparent.png"), f("remote_r2c1-transparent.png"), f("remote_r2c2-black-home.png")], left: [], empty: [] };
   await FUS.save(rec); FUS.use(rec); setLib("fus"); FUS_OPEN = { "Remote/black": true }; renderFus();
 });
+// a 2 × 2 page fills the screen like on the remote (wide, tall buttons), not 4 × 6-size squares in a corner
+const gs = await pg.$eval("#grid", (g) => [g.getBoundingClientRect().width, g.getBoundingClientRect().height, getComputedStyle(g).gridTemplateRows]);
+ok(gs[0] > 240 && gs[1] > 360, "2 × 2 grid fills the screen area: " + JSON.stringify(gs));
 await pg.waitForSelector("#fus-list .fus-tile.clear");
 ok((await pg.$$eval("#fus-list .fus-tile.clear", (x) => x.length)) === 2 && (await pg.$$eval("#fus-list .fus-tile:not(.clear) img", (x) => x.length)) === 2, "placeholders are shown as empty spots, the real tiles as pictures");
 await pg.click("#fus-list .fus-add");
