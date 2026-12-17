@@ -1613,13 +1613,14 @@ function dropOnGrid(t) {
     if (DRAG.type === "slider") {
       if (t.size.w * t.size.h < 2) { dropMsg("A slider needs at least 2 × 1 squares (1 × 2 for a vertical one).", "err"); return; }
       it.entity = act().devices.find((d) => canSlide(DEV[d])) || DEVICES.find((d) => canSlide(d))?.id || null;
-      if (!it.entity) { dropMsg("Nothing on your remote has a level a slider can set (volume, brightness, position, temperature, a number).", "err"); return; }
-      it.raw = { slider: { feature: sliderFeats(DEV[it.entity])[0][0], show_value: true, update_mode: DEV[it.entity].type === "light" || DEV[it.entity].type === "media_player" ? "live" : "on_release" } };
-      it.text = it.text || sliderFeats(DEV[it.entity])[0][1];
+      if (it.entity) {
+        it.raw = { slider: { feature: sliderFeats(DEV[it.entity])[0][0], show_value: true, update_mode: DEV[it.entity].type === "light" || DEV[it.entity].type === "media_player" ? "live" : "on_release" } };
+        it.text = it.text || sliderFeats(DEV[it.entity])[0][1];
+      } else { it.raw = { slider: { show_value: true } }; dropMsg("Nothing on your remote has a level yet: pick one under Not added yet in Controls."); }
     }
     if (DRAG.type === "number") {
       it.entity = act().devices.find((d) => DEV[d]?.type === "number") || DEVICES.find((d) => d.type === "number")?.id || null;
-      if (!it.entity) { dropMsg("There's no number on your remote yet (a value an integration offers, e.g. a bass level).", "err"); return; }
+      if (!it.entity) dropMsg("There's no number on your remote yet: pick one under Not added yet in Device.");
       it.raw = { number: { display_mode: "auto" } };
     }
     if (DRAG.type === "webview") {
@@ -1629,7 +1630,7 @@ function dropOnGrid(t) {
     }
     if (need) {
       it.entity = act().devices.find((d) => DEV[d]?.type === need) || DEVICES.find((d) => d.type === need)?.id || null;
-      if (!it.entity) { dropMsg(need === "webview" ? "There's no web view on your remote yet: add one in the web configurator (Web views), or add Remote Self-Control's dashboard to the remote." : `There's no ${need.replace("_", " ")} device on your remote to show.`, "err"); return; }
+      if (!it.entity) dropMsg(need === "webview" ? "There's no web view on your remote yet: pick one under Not added yet in Device, or add one in the web configurator (Web views)." : `There's no ${need.replace("_", " ")} on your remote yet: pick one under Not added yet in Device.`);
     }
     pg.items.push(it); selId = it.id; log(`${TYPE_NAME[DRAG.type]} added at ${pos(t.loc)}`);
   } else if (DRAG.kind === "move") {
@@ -2488,6 +2489,49 @@ function sliderOptions(a) {
   if (a.slider && a.slider !== "off" && ![...here, ...other].some(([v]) => v === a.slider)) here.push([a.slider, sliderLabel(a.slider)]);
   return { here, other, offers };
 }
+/**
+ * A widget's device: grouped like the command picker: this activity's devices, the remote's other ones, and what the
+ * integrations offer but isn't on the remote yet (picking one adds it to the remote right away, after a backup).
+ * ok(d) = a device on the remote that fits; okOffer(e) = an offered entity that fits.
+ */
+let wdevSt = { msg: "", err: false, adding: false, loading: false };
+function widgetDevSel(it, ok, okOffer, label, onSet) {
+  const a = act();
+  if (wdevSt.for !== it.id) wdevSt = { msg: "", err: false, adding: false, loading: wdevSt.loading, for: it.id };
+  const waiting = INTG.filter((i) => i.status === "ok" && !i.ents);
+  if (waiting.length && !wdevSt.loading) { wdevSt.loading = true; Promise.all(waiting.map((i) => loadIntgEnts(i).catch(() => { i.ents = i.ents || []; }))).then(() => { wdevSt.loading = false; if (selId === it.id) renderInspector(); }); }
+  const fits = DEVICES.filter(ok);
+  const here = fits.filter((d) => a.devices.includes(d.id)), other = fits.filter((d) => !a.devices.includes(d.id));
+  const offers = INTG.filter((i) => i.status === "ok").flatMap((i) => (i.ents || []).filter((e) => !e.added && !DEV[e.id] && okOffer(e)).map((e) => ({ ...e, intg: i })));
+  const opt = (v, t) => el("option", { value: v, selected: v === (it.entity || "") }, t);
+  const group = (lab, kids) => (kids.length ? el("optgroup", { label: lab }, ...kids) : "");
+  const pick = async (v) => {
+    wdevSt.msg = "";
+    if (v.startsWith("+")) {
+      const e = offers.find((x) => x.id === v.slice(1));
+      if (!e) return;
+      wdevSt = { ...wdevSt, adding: true, err: false, msg: `Adding ${e.name} to the remote…` }; renderInspector();
+      try {
+        const id = await addOffer(e);
+        if (!ok(DEV[id])) throw new Error(`it can't be shown by a ${TYPE_NAME[it.type].toLowerCase()}`);
+        wdevSt = { ...wdevSt, adding: false, msg: `${DEV[id].name} was added to the remote.${it.type === "number" ? "" : ` It's added to ${a.name} when you save.`}` };
+        onSet(id);
+      } catch (err) { wdevSt = { ...wdevSt, adding: false, err: true, msg: err.message === "no backup" ? "Nothing was added: a backup is needed first." : `${e.name} couldn't be used: ${err.message}` }; renderAll(); }
+      return;
+    }
+    onSet(v);
+  };
+  const s = el("select", { "aria-label": label, disabled: wdevSt.adding, on: { change: (e) => pick(e.target.value) } },
+    ...(DEV[it.entity] || !it.entity ? [] : [opt(it.entity, it.entity + " (not on the remote)")]),
+    ...(it.entity ? [] : [opt("", "Pick a device…")]),
+    group(`In ${a.name}`, here.map((d) => opt(d.id, d.name))),
+    group(it.type === "number" ? "On the remote" : "On the remote (added to this activity when you save)", other.map((d) => opt(d.id, d.name))),
+    group("Not added yet (added to the remote when you pick it)", offers.map((e) => el("option", { value: "+" + e.id }, `${e.name} (${e.intg.name})`))));
+  return [s, wdevSt.loading && !offers.length ? el("p", { class: "hint", style: "flex:1 1 100%" }, "Asking your integrations what else they offer…") : "",
+    wdevSt.msg ? el("p", { class: wdevSt.err ? "warn" : "hint", role: "status", style: "flex:1 1 100%" }, wdevSt.msg) : ""];
+}
+/** An offered entity (not on the remote yet) a slider can control: by its type and, when known, its features. */
+const offerCanSlide = (e) => (SLIDER_FEATURES[e.type] || []).some(([, , need]) => !need || !e.features || e.features.includes(need));
 let sliderSt = { msg: "", err: false, adding: false, loading: false };
 function renderHwInspector(box) {
   const a = act(), f = (label, ctl) => el("label", { class: "f" }, label, ctl);
@@ -2555,8 +2599,8 @@ function renderInspector() {
   if (it.type === "slider") {
     const raw = it.raw = it.raw || {}; const o = raw.slider = raw.slider || {};
     const ch = (k, v) => { if (v === "" || v === undefined || v === null) delete o[k]; else o[k] = v; renderGrid(); dirty(); };
-    const list = DEVICES.filter(canSlide);
-    row.append(f("Controls", sel([...(DEV[it.entity] ? [] : [[it.entity || "", (it.entity || "?") + " (not on the remote)"]]), ...list.map((d) => [d.id, d.name])], it.entity, (v) => { it.entity = v; const fs = sliderFeats(DEV[v]); if (!fs.some((x) => x[0] === o.feature)) o.feature = fs[0]?.[0]; log(`Slider now controls ${devName(v)}`); renderAll(); }, "Controls")),
+    const [ctlSel, ...ctlNotes] = widgetDevSel(it, canSlide, offerCanSlide, "Controls", (v) => { it.entity = v; const fs = sliderFeats(DEV[v]); if (!fs.some((x) => x[0] === o.feature)) o.feature = fs[0]?.[0]; log(`Slider now controls ${devName(v)}`); renderAll(); dirty(); });
+    row.append(f("Controls", ctlSel), ...ctlNotes,
       f("Level", sel(sliderFeats(DEV[it.entity]).map(([k, l]) => [k, l]), o.feature || sliderFeats(DEV[it.entity])[0]?.[0], (v) => { o.feature = v; renderAll(); dirty(); }, "Level")),
       f("Look", sel([["default", "Thin slider"], ["bar", "Level bar"], ["buttons", "− value + buttons"]], o.style || "default", (v) => ch("style", v === "default" ? "" : v), "Look")),
       f("Sends", sel([["on_release", "When I let go"], ["live", "While I drag (lights, volume)"]], o.update_mode || "on_release", (v) => ch("update_mode", v === "on_release" ? "" : v), "Sends")),
@@ -2580,7 +2624,7 @@ function renderInspector() {
     row.append(f("Touch", sel([["1", "Use the page here (taps go to the page)"], ["0", "Only show it (a tap opens it full screen)"]], raw.webview.interactive === false ? "0" : "1", (v) => { raw.webview.interactive = v === "1"; renderAll(); dirty(); }, "Touch")),
       f("Zoom %", el("input", { type: "number", min: "25", max: "400", step: "5", placeholder: "the web view's own", value: raw.webview.zoom || "", "aria-label": "Zoom", on: { change: (e) => { const v = Number(e.target.value); if (v >= 25 && v <= 400) raw.webview.zoom = Math.round(v); else delete raw.webview.zoom; dirty(); } } })));
   }
-  if (ent) row.append(f("Device", sel([...(DEV[it.entity] ? [] : [[it.entity || "", (it.entity || "?") + " (not on the remote)"]]), ...DEVICES.filter((d) => d.type === ent).map((d) => [d.id, d.name])], it.entity, (v) => { it.entity = v; log(`${TYPE_NAME[it.type]} now shows ${devName(v)}`); renderAll(); }, "Device")));
+  if (ent) { const [dSel, ...dNotes] = widgetDevSel(it, (d) => d?.type === ent, (e) => e.type === ent, "Device", (v) => { it.entity = v; log(`${TYPE_NAME[it.type]} now shows ${devName(v)}`); renderAll(); dirty(); }); row.append(f("Device", dSel), ...dNotes); }
   kids.push(row);
   const size = el("div", { class: "row" });
   const wIn = el("input", { type: "number", min: it.type === "webview" ? "3" : "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });

@@ -114,6 +114,23 @@ ok(w.entity_ids.includes(MOCK.TV), "the slider's device is in the activity");
 await open();
 ok((await pg.$$eval("#grid .item.slider, #grid .item.number", (x) => x.length)) === 2 && /60|–|%|\d/.test(await pg.textContent("#grid .item.slider")), "they load again and show their values");
 
+// ---- widgets can pick a device that isn't on the remote yet (like icon / text buttons) ----
+w.pages[0].items = []; await open();
+await pg.dragAndDrop(".pal:has-text('Sensor')", "#grid .cell[data-k='0,0']");
+await pg.waitForSelector("#grid .item.sensor");
+await pg.waitForFunction(() => [...document.querySelectorAll("select[aria-label=Device] optgroup")].some((g) => g.label.startsWith("Not added yet")), null, { timeout: 8000 });
+const sg = await pg.$$eval("select[aria-label=Device] optgroup", (gs) => gs.map((g) => [g.label, [...g.children].map((o) => o.textContent)]));
+const sNew = sg.find((g) => g[0].startsWith("Not added yet"));
+ok(sNew && sNew[1].length === 1 && /Kitchen Motion/.test(sNew[1][0]), "sensor widget: Not added yet lists only sensors: " + JSON.stringify(sg));
+await pg.selectOption("select[aria-label=Device]", { label: sNew[1][0] });
+await pg.waitForFunction(() => /Kitchen Motion was added to the remote/.test(document.querySelector("#insp")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+ok(/Kitchen Motion was added to the remote/.test(await pg.textContent("#insp")) && /Kitchen Motion/.test(await pg.$eval("select[aria-label=Device]", (x) => x.selectedOptions[0]?.textContent || "")), "picked: added to the remote and shown by the widget");
+await pg.dragAndDrop(".pal:has-text('Slider')", "#grid .cell[data-k='0,5']");
+await pg.waitForSelector("#grid .item.slider");
+const cg = await pg.$$eval("select[aria-label=Controls] optgroup", (gs) => gs.map((g) => [g.label, [...g.children].map((o) => o.textContent)]));
+const cNew = cg.find((g) => g[0].startsWith("Not added yet"));
+ok(cNew && cNew[1].some((t) => /Desk Lamp/.test(t)) && !cNew[1].some((t) => /Porch|Fan|Motion/.test(t)), "slider widget: Not added yet lists only what has a level (Desk Lamp, not the porch light): " + JSON.stringify(cNew));
+
 // ---- home group backgrounds: 480 × 275 ----
 ok(await pg.evaluate(() => /480 × 275/.test(document.body.innerHTML)), "home group backgrounds are described as 480 × 275");
 
