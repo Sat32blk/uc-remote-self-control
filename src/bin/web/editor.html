@@ -2906,16 +2906,21 @@ function openBackground() {
   const prev = el("div", { class: "bgprev", "aria-label": "Preview" });
   const body = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
   const delSel = new Set(); let delMode = false, delArmed = false;
-  const fusBgName = (t) => remoteName(`${t.label}_${t.h || "x"}`).replace(/\.png$/, ".jpg");
+  // Image Fusionner renders its backgrounds at the screen's size already: those go up as they are (same format)
+  const fusExt = (t) => (/\.jpe?g$/i.test(t.name) ? ".jpg" : /\.webp$/i.test(t.name) ? ".jpg" : ".png");
+  const fusBgName = (t) => remoteName(`${t.label}_${t.h || "x"}`).replace(/\.png$/, fusExt(t));
   const useFus = async (t) => {
     const id = "custom:" + fusBgName(t);
     if (BGS.some((x) => x.id === id)) { cur.image = id; st.className = "status"; st.textContent = `${fusBgName(t)} is already on the remote: using it.`; draw(); return; }
-    st.className = "status"; st.textContent = `Making ${t.label} ${full.join(" × ")} and uploading…`;
     try {
-      const file = new File([t.blob], `${t.label}_${t.h || "x"}.png`, { type: t.blob.type || "image/png" });
-      const { name, data } = await pictureFor(file, "BackgroundImage", full); const rid = await upload("BackgroundImage", name, data);
+      const bmp = await createImageBitmap(t.blob), asIs = bmp.width === full[0] && bmp.height === full[1] && t.size <= 1024 * 1024 && !/\.webp$/i.test(t.name);
+      st.className = "status"; st.textContent = asIs ? `Uploading ${t.label} as it is (${bmp.width} × ${bmp.height})…` : `${t.label} is ${bmp.width} × ${bmp.height}${t.size > 1024 * 1024 ? ", over 1 MB" : ""}: making it ${full.join(" × ")} and uploading…`;
+      let name, data;
+      if (asIs) { name = fusBgName(t); data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1]); fr.readAsDataURL(t.blob); }); }
+      else ({ name, data } = await pictureFor(new File([t.blob], `${t.label}_${t.h || "x"}.png`, { type: t.blob.type || "image/png" }), "BackgroundImage", full));
+      const rid = await upload("BackgroundImage", name, data);
       const nb = { id: "custom:" + rid, file: rid, name: rid, css: `url("${imgUrl("BackgroundImage", rid)}")` }; if (!BGS.some((x) => x.id === nb.id)) BGS.push(nb);
-      cur.image = nb.id; st.textContent = `Uploaded ${rid}.`; draw();
+      cur.image = nb.id; st.textContent = `Uploaded ${rid}${asIs ? " (unchanged)" : " (resized)"}.`; draw();
     } catch (e) { st.className = "status err"; st.textContent = `Couldn't use that picture: ${e.message}`; }
   };
   const draw = () => {
