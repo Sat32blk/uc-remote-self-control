@@ -492,6 +492,7 @@ details.more summary{cursor:pointer;font-weight:600}
 .fus-fh .meta { margin-left: auto; font-size: 11.5px; color: var(--mute); white-space: nowrap; }
 .fus-tiles { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 6px; padding: 8px; }
 .fus-tiles.dense { gap: 3px; padding: 6px; }
+.fus-tile.clear { cursor: default; opacity: .55; } .fus-tile.clear .ph { width: 100%; aspect-ratio: 1; border: 1.5px dashed var(--line); border-radius: 6px; }
 .fus-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 1px; border: 1px solid transparent; border-radius: 8px; cursor: grab; min-width: 0; color: var(--mute); }
 .fus-tile:hover, .fus-tile:focus-visible, .fus-tile.on { border-color: var(--acc); outline: none; }
 .fus-tile img { width: 100%; aspect-ratio: 1; border-radius: 6px; display: block; }
@@ -967,7 +968,7 @@ const FUS = {
     for (const t of rec.tiles || []) {
       if (!by.has(t.folder)) by.set(t.folder, []);
       const p = FUS.pos(t.name);
-      by.get(t.folder).push({ key: t.folder + "/" + t.name, name: t.name, label: t.name.replace(/\.png$/i, "").replace(/^[a-z0-9_]+?_(?=r\d)/i, ""), size: t.size, mod: t.mod || 0, h: t.h || "", blob: t.blob, url: "", r: p ? p[0] : 0, c: p ? p[1] : 0 });
+      by.get(t.folder).push({ key: t.folder + "/" + t.name, name: t.name, label: t.name.replace(/\.png$/i, "").replace(/^[a-z0-9_]+?_(?=r\d)/i, ""), size: t.size, mod: t.mod || 0, h: t.h || "", blob: t.blob, url: "", r: p ? p[0] : 0, c: p ? p[1] : 0, clear: FUS.isClear(t.name) });
     }
     const folders = [...by.entries()].map(([key, tiles]) => {
       tiles.sort((a, b) => a.r - b.r || a.c - b.c || b.mod - a.mod || a.name.localeCompare(b.name));
@@ -985,8 +986,11 @@ const FUS = {
     return { root: rec.root || "", path: rec.path, at: rec.at || 0, left: rec.left || [], empty: rec.empty || [], folders };
   },
   /** Row and column of a tile from its name: …_r<row>c<col>-… or a merged group …_r<R0>-<R1>c<C0>-<C1>-…-<n>.png */
+  /** A placeholder Image Fusionner leaves where the layout has no picture (<location>-transparent.png): it keeps the
+   *  folder lined up like the layout, but it's never put on the remote. */
+  isClear(file) { return /(^|[-_])transparent\.png$/i.test(String(file || "")); },
   pos(file) {
-    let m = /_r(\d+)c(\d+)-/i.exec(file);
+    let m = /(?:^|_)r(\d+)c(\d+)-/i.exec(file);
     if (m) return [Number(m[1]), Number(m[2])];
     m = /_r(\d+)-(\d+)c(\d+)-(\d+)-.*-(\d+)\.png$/i.exec(file);
     if (m) { const [r0, , c0, c1, n] = m.slice(1).map(Number), w = c1 - c0 + 1; return [r0 + Math.floor((n - 1) / w), c0 + ((n - 1) % w)]; }
@@ -2982,6 +2986,7 @@ function renderFus() {
       // as many across as the page you're editing is wide, like the other pictures
       box.append(el("div", { class: "fus-tiles" + (fusCols() > 4 ? " dense" : "") }, ...tiles.map((t) => {
         const pid = () => fusPic(f, t).id;
+        if (t.clear) return el("div", { class: "fus-tile clear", title: `${t.name} · a transparent placeholder: keeps the layout lined up, never put on the remote` }, el("span", { class: "ph" }), el("span", {}, "empty"));
         return el("div", { class: "fus-tile" + (t.old ? " old" : "") + (picked && picked === "local:" + FUS.remoteName(t) ? " on" : ""), draggable: "true", role: "button", tabindex: "0", title: `${t.name} · ${(t.size / 1024).toFixed(1)} KB${t.old ? " · left over from an older render (another tile has this spot)" : ""}`,
           on: { dragstart: (e) => startDrag(e, { kind: "pic", id: pid() }), dragend: () => { endDrag(); renderPics(); },
             click: () => { const id = pid(); picked = picked === id ? null : id; renderFus(); renderPics(); (mode === "home" ? msg : dropMsg)(picked ? (mode === "home" ? "Now click a tile to give it this picture." : "Now click an empty spot or an icon button on the remote.") : "", ""); },
@@ -3010,7 +3015,7 @@ function fusAddWhy(f) {
   if (!pg) return "no page";
   if (pg.items.length) return "the page isn't empty";
   if (f.cols !== pg.grid.w || f.rows !== pg.grid.h) return `the folder is ${f.cols} × ${f.rows}, the page ${pg.grid.w} × ${pg.grid.h}`;
-  if (!f.spots.size) return "no tile has a row and column in its name";
+  if (![...f.spots.values()].some((t) => !t.clear)) return "no tile has a row and column in its name";
   return "";
 }
 /** ＋ Add to page shows only on folders whose grid matches an empty page; tile columns follow the page's width. */
@@ -3026,12 +3031,13 @@ function fusAddAll(f) {
   const why = fusAddWhy(f);
   if (why) { msg(`Can't add ${f.title}: ${why}.`, "err"); return; }
   const pg = page();
-  for (const t of f.spots.values()) pg.items.push({ id: nid("i"), type: "icon", icon: fusPic(f, t).id, loc: { x: t.c - 1, y: t.r - 1 }, size: { w: 1, h: 1 }, cmd: null });
+  const real = [...f.spots.values()].filter((t) => !t.clear), clear = f.spots.size - real.length; // placeholders (…-transparent) stay empty spots
+  for (const t of real) pg.items.push({ id: nid("i"), type: "icon", icon: fusPic(f, t).id, loc: { x: t.c - 1, y: t.r - 1 }, size: { w: 1, h: 1 }, cmd: null });
   selId = null; picked = null;
-  log(`${f.spots.size} tiles from ${f.title} added to ${pg.name || "the page"}, each on its own spot`);
+  log(`${real.length} tiles from ${f.title} added to ${pg.name || "the page"}, each on its own spot${clear ? ` (${clear} transparent placeholder${clear === 1 ? "" : "s"} left out)` : ""}`);
   renderAll(); renderFus();
-  const empty = pg.grid.w * pg.grid.h - f.spots.size;
-  msg(`Added ${f.spots.size} tiles from ${f.title}, each on its own spot.` + (empty ? ` ${empty} spot${empty === 1 ? "" : "s"} had no tile.` : "") + " They're uploaded when you save; click each one to give it a command.", "ok");
+  const empty = pg.grid.w * pg.grid.h - real.length;
+  msg(`Added ${real.length} tiles from ${f.title}, each on its own spot.` + (empty ? ` ${empty} spot${empty === 1 ? " stays" : "s stay"} empty${clear ? ` (${clear} transparent placeholder${clear === 1 ? "" : "s"}: not put on the remote)` : ""}.` : "") + " They're uploaded when you save; click each one to give it a command.", "ok");
 }
 $("#fusdir").addEventListener("change", async (e) => { try { await FUS.take(e.target.files); msg(""); } catch (err) { msg("Tiles not read: " + err.message, "err"); } e.target.value = ""; renderFus(); });
 $("#fq").addEventListener("input", (e) => { fquery = e.target.value; renderFus(); });
