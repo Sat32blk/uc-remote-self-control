@@ -50,9 +50,9 @@ const acts = [{ entity_id: "uc.main.a1", name: { en: "Watch TV" } }, { entity_id
 const full = {
   "uc.main.a1": { options: { entity_ids: [ENT], sequences: { on: [{ type: "command", command: { entity_id: ENT, cmd_id: "media_player.on" } }, { type: "command", command: { entity_id: ENT, cmd_id: "media_player.select_source", params: { source: "Game" } } }], off: [] },
     button_mapping: [{ button: "VOLUME_UP", short_press: { entity_id: ENT, cmd_id: "media_player.volume_up" } }] } },
-  "uc.main.a2": { options: { entity_ids: ["x"] } }
+  "uc.main.a2": { options: { entity_ids: ["x"], button_mapping: [{ button: "MUTE", short_press: { command: "MUTE_TOGGLE", entity_id: ENT } }] } }
 };
-const pages = { "uc.main.a1": [{ name: "main", items: [{ command: { entity_id: ENT, cmd_id: "MODE_STEREO" } }] }] };
+const pages = { "uc.main.a1": [{ name: "main", items: [{ command: { entity_id: ENT, cmd_id: "MODE_STEREO" } }] }], "uc.main.a2": [{ page_id: "p2", name: "", items: [{ type: "text", command: { entity_id: ENT, cmd_id: "media_player.select_source", params: { source: "Game" } } }] }] };
 const core = {
   async request(m, p, b) { sent.push({ m, p, b }); return {}; },
   async get(p) { const a = /^\/activities\/([^/]+)(\/ui\/pages)?$/.exec(p); if (a) return a[2] ? pages[a[1]] || [] : full[a[1]]; if (/^\/macros\//.test(p)) return { options: { sequence: [{ command: { entity_id: ENT, cmd_id: "media_player.off" } }] } }; throw Object.assign(new Error("404"), { status: 404 }); },
@@ -94,8 +94,9 @@ ok(sent.length === 0, "skip what's already set (when switched on)");
 d.opts.skipSame = false;
 
 const use = await ir.usage(d.id, [{ where: "Smart Control Game time", entity: ENT, cmd_id: "media_player.select_source", params: { source: "Game" } }]);
-ok(use["POWER ON"]?.includes("Watch TV · start sequence") && use["INPUT GAME"]?.length === 2 && use["VOLUME UP"]?.[0] === "Watch TV · VOLUME_UP key", `used in: sequences, keys, Smart Controls (${JSON.stringify(use["INPUT GAME"])})`);
+ok(use["POWER ON"]?.includes("Watch TV · start sequence") && use["INPUT GAME"]?.length === 3 && use["VOLUME UP"]?.[0] === "Watch TV · VOLUME_UP key", `used in: sequences, keys, Smart Controls (${JSON.stringify(use["INPUT GAME"])})`);
 ok(use["MODE STEREO"]?.[0] === "Watch TV · page main" && use["POWER OFF"]?.[0] === "Macro All off" && !use["INPUT HDMI 2"], "used in: pages and macros; unused commands have nothing");
+ok(use["MUTE TOGGLE"]?.[0] === "Music · MUTE key" && use["INPUT GAME"]?.includes("Music · page p2"), `the remote's own shapes: a key with "command", a page on an activity that doesn't list the device (${JSON.stringify([use["MUTE TOGGLE"], use["INPUT GAME"]])})`);
 
 // a TV with volume up / down only: the count is set by hand, then presses count from it
 const tvFile = "key,code\n" + ["POWER ON", "POWER OFF", "VOLUME UP", "VOLUME DOWN", "MUTE TOGGLE"].map((k, i) => `"${k}","${code(i + 20)}"`).join("\n");

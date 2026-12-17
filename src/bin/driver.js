@@ -730,15 +730,25 @@ function publishIr(id, attrs) {
 }
 /** Smart Controls' and triggers' steps that use an entity: [{ where, entity, cmd_id, params }]. */
 function ownStepsFor(ent) {
-  const out = [], alias = smart?.rules?.aliases || {};
+  const out = [], alias = smart?.rules?.aliases || {}, short = ent.startsWith(`${OWN_PREFIX}.`) ? ent.slice(OWN_PREFIX.length + 1) : ent;
+  const isMe = (e) => { if (typeof e !== "string") return false; const x = alias[e] || e; return x === ent || x === short; };
+  const seen = new Set();
   const walk = (x, where) => {
-    if (!x || typeof x !== "object") return;
+    if (!x || typeof x !== "object" || seen.has(x)) return;
+    seen.add(x);
     if (Array.isArray(x)) { for (const y of x) walk(y, where); return; }
-    if (typeof x.cmd === "string" && typeof x.entity === "string") { const e = alias[x.entity] || x.entity; if (e === ent) out.push({ where, entity: e, cmd_id: x.cmd, params: x.params || {} }); }
+    const e = x.entity ?? x.entity_id, c = x.cmd ?? x.cmd_id ?? (typeof x.command === "string" ? x.command : undefined);
+    if (isMe(e) && typeof c === "string") out.push({ where, entity: ent, cmd_id: c, params: x.params || {} });
     for (const v of Object.values(x)) if (v && typeof v === "object") walk(v, where);
   };
-  for (const b of smart?.rules?.buttons || []) walk(b, `Smart Control ${b.name || b.id}`);
-  for (const t of triggers?.triggers || []) walk(t, `Trigger ${t.name || t.id}`);
+  const nm = (o) => (typeof o?.name === "string" ? o.name : o?.name?.en) || o?.id || "";
+  const each = (list, label) => { try { for (const o of list || []) walk(typeof o?.toJSON === "function" ? o.toJSON() : o, `${label} ${nm(o)}`.trim()); } catch {} };
+  each(smart?.rules?.buttons, "Smart Control");
+  each(triggers?.triggers, "Trigger");
+  each(smartLayouts?.sets, "Smart Layout");
+  each(extras?.sliders, "Slider");
+  each(extras?.menus, "Quick menu");
+  each(launchers?.launchers, "Smart Launcher");
   return out;
 }
 const irApi = {

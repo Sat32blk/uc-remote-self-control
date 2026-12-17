@@ -465,20 +465,38 @@ export class IrDevices {
     const d = this.dev(id); if (!d) throw Object.assign(new Error("no such device"), { code: 404 });
     const core = this.o.getCore(); if (!core) throw Object.assign(new Error("The integration isn't connected to the remote."), { code: 503 });
     const ent = this.o.prefix + this.entityId(d), refs = [];
-    const take = (where, c) => { if (c && (c.entity_id === ent || c.entity_id === this.entityId(d))) refs.push({ where, cmd_id: String(c.cmd_id || c.command || ""), params: c.params || {} }); };
+    const mine = (e) => e === ent || e === this.entityId(d);
+    // a command for this device, in any of the shapes the remote keeps them: { entity_id, cmd_id, params },
+    // { entity_id, command: "…" }, or a command object nested in a step
+    const take = (where, c) => {
+      if (!c || typeof c !== "object") return;
+      if (mine(c.entity_id)) refs.push({ where, cmd_id: String((typeof c.cmd_id === "string" && c.cmd_id) || (typeof c.command === "string" && c.command) || ""), params: c.params && typeof c.params === "object" ? c.params : {} });
+      else if (c.command && typeof c.command === "object") take(where, c.command);
+    };
+    // anything else in an activity that names this device (other places, future shapes): looked through as a whole
+    const walk = (x, where, seen) => {
+      if (!x || typeof x !== "object" || seen.has(x)) return;
+      seen.add(x);
+      if (Array.isArray(x)) { for (const y of x) walk(y, where, seen); return; }
+      if (mine(x.entity_id)) take(where, x);
+      for (const v of Object.values(x)) if (v && typeof v === "object") walk(v, where, seen);
+    };
     const acts = await core.getPaged("/activities");
     let next = 0;
     const one = async () => {
       for (let i = next++; i < acts.length; i = next++) {
         const a = acts[i], aid = a.entity_id || a.id, name = txt(a.name) || aid;
-        let full = null;
+        let full = null, pages = null;
         try { full = await core.get(`/activities/${encodeURI(aid)}`); } catch { continue; }
-        if (!(full?.options?.entity_ids || []).includes(ent) && !JSON.stringify(full?.options || {}).includes(ent)) continue;
-        for (const [when, steps] of Object.entries(full.options?.sequences || {})) for (const s of steps || []) take(`${name} · ${when === "on" ? "start" : "power off"} sequence`, s.command);
-        for (const b of full.options?.button_mapping || []) { take(`${name} · ${b.button} key`, b.short_press); take(`${name} · ${b.button} key (long)`, b.long_press); }
-        let pages = full.options?.user_interface?.pages;
+        pages = full?.options?.user_interface?.pages;
         if (!Array.isArray(pages)) { try { pages = await core.get(`/activities/${encodeURI(aid)}/ui/pages`); } catch { pages = []; } }
-        for (const pg of pages || []) for (const it of pg.items || []) take(`${name} · page ${txt(pg.name) || pg.page_id || ""}`.trim(), it.command);
+        // (pages are read for every activity: a page can use a device the activity doesn't list)
+        if (!JSON.stringify(full?.options || {}).includes(ent) && !JSON.stringify(pages || []).includes(ent)) continue;
+        const n0 = refs.length, seen = new Set();
+        for (const [when, steps] of Object.entries(full.options?.sequences || {})) for (const st of steps || []) { take(`${name} · ${when === "on" ? "start" : when === "off" ? "power off" : when} sequence`, st.command || st); seen.add(st); }
+        for (const b of full.options?.button_mapping || []) { take(`${name} · ${b.button} key`, b.short_press); take(`${name} · ${b.button} key (long)`, b.long_press); take(`${name} · ${b.button} key (double)`, b.double_press); seen.add(b); }
+        for (const pg of pages || []) { for (const it of pg.items || []) { take(`${name} · page ${txt(pg.name) || pg.page_id || ""}`.trim(), it.command); seen.add(it); } }
+        if (refs.length === n0) walk(full.options, name, seen);
       }
     };
     await Promise.all([one(), one(), one(), one()]);
@@ -486,17 +504,25 @@ export class IrDevices {
       const macros = await core.getPaged("/macros");
       for (const m of macros) {
         const mid = m.entity_id || m.id;
-        if (!JSON.stringify(m).includes(ent)) { let full = null; try { full = await core.get(`/macros/${encodeURI(mid)}`); } catch {} if (!full || !JSON.stringify(full).includes(ent)) continue; m.options = full.options; }
-        for (const s of m.options?.sequence || []) take(`Macro ${txt(m.name) || mid}`, s.command);
+        let full = m;
+        if (!JSON.stringify(m).includes(ent)) { try { full = await core.get(`/macros/${encodeURI(mid)}`); } catch { continue; } if (!JSON.stringify(full || {}).includes(ent)) continue; }
+        const steps = full.options?.sequence || full.sequence || [];
+        for (const st of steps) take(`Macro ${txt(m.name) || mid}`, st.command || st);
       }
     } catch {}
     for (const x of extra) take(x.where, { entity_id: x.entity, cmd_id: x.cmd_id, params: x.params });
+    // matching: "media_player.on" = "on"; a simple command by its name, also when sent as { command: NAME }
+    const norm = (x) => String(x || "").replace(/^media_player\./, "");
     const out = {};
     for (const c of d.cmds) {
-      const mine = this.remoteCommands(d, c);
-      const hits = refs.filter((r) => mine.some((m) => m.cmd_id === r.cmd_id && (!m.params || Object.entries(m.params).every(([k, val]) => String(r.params?.[k]) === String(val)))));
+      const want = this.remoteCommands(d, c);
+      const hits = refs.filter((r) => {
+        const names = [norm(r.cmd_id), norm(r.params?.command), norm(r.params?.cmd_id)].filter(Boolean);
+        return want.some((m) => names.includes(norm(m.cmd_id)) && (!m.params || Object.entries(m.params).every(([k, val]) => String(r.params?.[k]) === String(val))));
+      });
       if (hits.length) out[c.key] = [...new Set(hits.map((h) => h.where))];
     }
+    this.lastRefs = refs; // (for the builder's "what was found")
     return out;
   }
 

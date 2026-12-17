@@ -3742,7 +3742,7 @@ function irListCard(q) {
 /** Opens a device (a copy you edit until Save) and reads where its commands are used. */
 function irOpen(d) {
   IR.sel = d.id; IR.draft = JSON.parse(JSON.stringify(d)); IR.tab = d.added ? "cmds" : "file"; IR.q = ""; irSay("");
-  if (d.added && !IR.used[d.id]) irUsage(d.id);
+  if (d.added) irUsage(d.id); // (each time: keys and pages may have changed on the remote since)
 }
 async function irUsage(id) {
   IR.usedBusy = true; renderDevices();
@@ -3874,7 +3874,7 @@ function irTabCmds(d) {
   const search = el("input", { type: "search", placeholder: "Find a command…", value: IR.q, style: "flex:1;min-width:180px", on: { input: (e) => { IR.q = e.target.value; renderDevices(); const s = document.querySelector(".ir-ed input[type=search]"); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } } } });
   const out = [el("div", { class: "row", style: "gap:8px;align-items:center;margin-bottom:8px" }, search,
     el("span", { class: "hint" }, `${d.cmds.filter((c) => c.on).length} of ${d.cmds.length} kept`),
-    IR.sel && IR.devices.find((x) => x.id === IR.sel)?.added ? el("button", { class: "btn small", type: "button", disabled: IR.usedBusy, title: "Looks through your activities, pages, keys, macros, Smart Controls and triggers", on: { click: () => irUsage(IR.sel) } }, IR.usedBusy ? "Checking…" : usedMap ? "Check again where they're used" : "Check where they're used") : ""),
+    IR.sel && IR.devices.find((x) => x.id === IR.sel)?.added ? el("button", { class: "btn small", type: "button", disabled: IR.usedBusy, title: "Looks through your activities (start/off sequences, keys, pages), macros, Smart Controls, triggers, Smart Layouts, sliders, quick menus and Smart Launchers", on: { click: () => irUsage(IR.sel) } }, IR.usedBusy ? "Checking…" : usedMap ? "Check again where they're used" : "Check where they're used") : ""),
     el("p", { class: "hint", style: "margin:0 0 8px" }, "Untick what you don't need. Names can be changed; the small name is what the remote shows. The right-hand column is what each command tells the integration about the device: click it to change. ▶ sends the command now; on a saved device the values follow, as when it's sent from the remote.")];
   for (const g of IR_GROUPS) {
     const list = d.cmds.filter((c) => c.g === g && (!q || c.name.toLowerCase().includes(q) || c.key.toLowerCase().includes(q) || c.sc.toLowerCase().includes(q)));
