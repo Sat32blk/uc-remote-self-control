@@ -55,5 +55,31 @@ await pg.click("#fus-list .fus-add");
 const items = await pg.evaluate(() => page().items.map((i) => i.icon));
 ok(items.length === 2 && items.every((n) => !/transparent/i.test(n)), "Add to page: only the 2 real tiles go on the page: " + JSON.stringify(items));
 ok(/2 spots stay empty \(2 transparent placeholders/.test(await pg.textContent("body")), "says the placeholders were left out");
+
+// ---- page backgrounds: Image Fusionner's Output_Images\Backgrounds, used / not used, delete ----
+MOCK.S.resources.BackgroundImage = { "living-room-1.png": 50000, "old-unused.jpg": 40000 };
+w.uiBg = undefined; w.pages[0].items = []; w.pages[0].grid = { width: 4, height: 6 }; w.pages[0].background = { image: "custom:living-room-1.png", scale: "fill", align: "center", dim: 40 };
+await open();
+await pg.evaluate(async () => {
+  const c = document.createElement("canvas"); c.width = 48; c.height = 80; const g = c.getContext("2d"); g.fillStyle = "#246"; g.fillRect(0, 0, 48, 80);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  const rec = { root: "Image_Fusionner", path: FUS.path(), at: Date.now(), tiles: [], backgrounds: [{ name: "Night sky.png", size: blob.size, mod: Date.now(), h: "abc1234", blob }], left: [], empty: [] };
+  await FUS.save(rec); FUS.use(rec);
+});
+await pg.click("#pbg"); await pg.waitForSelector("#tp .bgtile");
+const tl = await pg.$$eval("#tp .bgtile[aria-label]", (x) => x.map((b) => [b.getAttribute("aria-label"), b.querySelector(".sdot")?.className]));
+ok(tl.some(([n, c]) => n === "living-room-1.png" && /used/.test(c)) && tl.some(([n, c]) => n === "old-unused.jpg" && /free/.test(c)), "on the remote: the page's background marked used, the other one not used: " + JSON.stringify(tl));
+ok(tl.some(([n]) => n === "Image Fusionner Night sky") && /1 not used/.test(await pg.textContent("#tp")), "Image Fusionner's Backgrounds are offered, and the count of unused shows");
+await pg.click("#tp .bgtile[aria-label='Image Fusionner Night sky']");
+await pg.waitForFunction(() => /Uploaded/.test(document.querySelector("#tp .status")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+const up = Object.keys(MOCK.S.resources.BackgroundImage).find((n) => /Night_sky/.test(n));
+ok(up && /_abc1234\.jpg$/.test(up), "picked: made full screen and uploaded under its name + fingerprint: " + up);
+await pg.click("#tp button:has-text('Delete pictures…')");
+await pg.click("#tp button:has-text('Select the')");
+const delBtn = "#tp button.danger";
+await pg.click(delBtn); await pg.click(delBtn);
+await pg.waitForFunction(() => /deleted from the remote/.test(document.querySelector("#tp .status")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+ok(!("old-unused.jpg" in MOCK.S.resources.BackgroundImage) && "living-room-1.png" in MOCK.S.resources.BackgroundImage && up in MOCK.S.resources.BackgroundImage, "delete: only the unused one goes (the used and the just-picked stay): " + JSON.stringify(Object.keys(MOCK.S.resources.BackgroundImage)));
+await pg.screenshot({ path: path.join(SH, "bg-delete.png") });
 ok(!errs.length, "no page errors " + errs.join("; "));
 await b.close(); process.exit(fails ? 1 : 0);

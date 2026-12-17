@@ -186,7 +186,7 @@ button.slider::before{content:"";width:82%;height:3px;border-radius:2px;backgrou
 .pic .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
 .tt{width:100%;aspect-ratio:1/1;border-radius:18%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:26cqw;letter-spacing:.02em;overflow:hidden;object-fit:cover;background:#111}
 .sdot{position:absolute;top:3px;right:3px;width:9px;height:9px;border-radius:5px;border:1.5px solid #fff}
-.sdot.used{background:#2563eb}.sdot.free{background:#f59e0b}.sdot.local{background:#10b981}
+.sdot.inl{position:static;display:inline-block;vertical-align:middle}.sdot.used{background:#2563eb}.sdot.free{background:#f59e0b}.sdot.local{background:#10b981}
 .dotlegend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute)}
 .dotlegend i{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:4px;vertical-align:-1px}
 .pic.on{border:2px solid var(--acc);background:var(--accbg)}
@@ -456,7 +456,9 @@ details.more summary{cursor:pointer;font-weight:600}
 .tpmodal h2{margin:0;font-size:18px}.tpmodal .tprow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .bgwrap{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}.bgprev{width:150px;aspect-ratio:480/800;border-radius:12px;background:#000;color:#888;display:grid;place-items:center;font-size:12px;flex:none}
 .bgtiles{display:flex;flex-wrap:wrap;gap:6px;max-height:220px;overflow:auto}.bgtile{width:64px;height:96px;border:2px solid var(--line);border-radius:8px;background:#222 center/cover no-repeat;color:#ddd;font:inherit;font-size:11px;cursor:pointer;padding:2px}
-.bgtile.on{border-color:#3b82f6;box-shadow:0 0 0 2px #3b82f6}.bgtile.none{background:#1c1c20}
+.bgtile.on{border-color:#3b82f6;box-shadow:0 0 0 2px #3b82f6}.bgtile.none{background:#1c1c20}.bgtile.del{border-color:#dc2626;box-shadow:0 0 0 2px #dc2626}.bgtile:disabled{opacity:.45;cursor:default}
+.bgchk{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:4px;background:#fff;color:#dc2626;font-weight:700;font-size:12px;line-height:16px}
+.bgnm{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);font-size:10px;line-height:1.2;padding:1px 2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .modal{width:min(1240px,100%);display:flex;flex-direction:column;gap:12px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 .wzgrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px}
 @media (max-width:900px){.wzgrid{grid-template-columns:1fr}}
@@ -920,8 +922,13 @@ const FUS = {
       if (!cands.length) throw new Error(`"${picked}" isn't the folder in ⚙ Settings (${want}). Pick that folder, or change the folder in Settings first.`);
     } else if (cands.length > 1) throw new Error(`"${picked}" has ${cands.length} Image_Fusionner folders in it (${cands.join(", ")}): pick just one.`);
     const k = cands[0], ks = k ? k.split("/") : [], layouts = roots.get(k);
-    const tiles = [], left = new Set();
+    const tiles = [], left = new Set(), backgrounds = [];
     for (const { f, parts } of files) {
+      // Output_Images/Backgrounds/…: full-screen pictures for page backgrounds (any depth below it)
+      if (parts.length >= ks.length + 3 && parts[ks.length] === "Output_Images" && /^backgrounds$/i.test(parts[ks.length + 1]) && parts.slice(0, ks.length).join("/") === k) {
+        if (/\.(png|jpe?g|webp)$/i.test(f.name) && f.size <= 20 * 1024 * 1024) backgrounds.push({ name: parts.slice(ks.length + 2).join("/"), size: f.size, mod: f.lastModified || 0, h: await FUS.hash(f), blob: f });
+        continue;
+      }
       if (parts.length !== ks.length + 4 || parts[ks.length] !== "Output_Images" || parts.slice(0, ks.length).join("/") !== k) continue;
       if (!/\.png$/i.test(f.name) || f.size > 64 * 1024) continue;
       const lay = parts[ks.length + 1];
@@ -929,7 +936,7 @@ const FUS = {
       tiles.push({ folder: lay + "/" + parts[ks.length + 2], name: f.name, size: f.size, mod: f.lastModified || 0, h: await FUS.hash(f), blob: f });
     }
     const made = new Set(tiles.map((t) => t.folder.split("/")[0].toLowerCase()));
-    const rec = { root: ks[ks.length - 1] || picked, path: want || "", at: Date.now(), tiles, left: [...left].sort(), empty: [...layouts.entries()].filter(([l]) => !made.has(l)).map(([, n]) => n).sort() };
+    const rec = { root: ks[ks.length - 1] || picked, path: want || "", at: Date.now(), tiles, backgrounds: backgrounds.sort((a, b) => a.name.localeCompare(b.name)), left: [...left].sort(), empty: [...layouts.entries()].filter(([l]) => !made.has(l)).map(([, n]) => n).sort() };
     await FUS.save(rec);
     FUS.use(rec);
     return FUS.data;
@@ -941,7 +948,7 @@ const FUS = {
     try { localStorage.setItem("scb_fus_at", String(Date.now())); } catch {} // tells the other page (builder / editor) to read them again
   },
   /** Forgets the tiles (the folder in Settings changed): nothing from the old place is shown. */
-  async clear() { const rec = { root: "", path: "", at: 0, tiles: [], left: [], empty: [] }; await FUS.save(rec).catch(() => {}); FUS.use(rec); },
+  async clear() { const rec = { root: "", path: "", at: 0, tiles: [], backgrounds: [], left: [], empty: [] }; await FUS.save(rec).catch(() => {}); FUS.use(rec); },
   /** The Output_Images folder Image Fusionner makes for a layout file name (script.ps1: every && becomes "-"). */
   folderOf(name) {
     const n = /&&/.test(name) ? name.replace(/\s*&&\s*/g, "-").replace(/^-+|-+$/g, "") : name;
@@ -983,7 +990,8 @@ const FUS = {
     }).sort((a, b) => a.key.localeCompare(b.key));
     const twice = new Set(folders.map((f) => f.layout).filter((l, i, a) => a.indexOf(l) !== i));
     for (const f of folders) f.title = twice.has(f.layout) ? `${f.layout} · ${f.bg}` : f.layout;
-    return { root: rec.root || "", path: rec.path, at: rec.at || 0, left: rec.left || [], empty: rec.empty || [], folders };
+    const backgrounds = (rec.backgrounds || []).map((b) => ({ key: "Backgrounds/" + b.name, name: b.name, label: b.name.replace(/\.[a-z0-9]+$/i, ""), size: b.size, mod: b.mod || 0, h: b.h || "", blob: b.blob, url: "" }));
+    return { root: rec.root || "", path: rec.path, at: rec.at || 0, left: rec.left || [], empty: rec.empty || [], folders, backgrounds };
   },
   /** Row and column of a tile from its name: …_r<row>c<col>-… or a merged group …_r<R0>-<R1>c<C0>-<C1>-…-<n>.png */
   /** A placeholder Image Fusionner leaves where the layout has no picture (<location>-transparent.png): it keeps the
@@ -2875,6 +2883,19 @@ const tpOpen = (title, ...kids) => { $("#tp").replaceChildren(el("div", { class:
 const tpClose = () => $("#tp-bg").classList.add("hidden");
 $("#tp-bg").addEventListener("click", (e) => { if (e.target.id === "tp-bg") tpClose(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#tp-bg").classList.contains("hidden")) tpClose(); });
+/** Where each background picture is used (as saved and as edited): activity pages, their default, home groups. id → [where] */
+function bgUses() {
+  const u = new Map(), add = (id, where) => { if (!id) return; if (!u.has(id)) u.set(id, new Set()); u.get(id).add(where); };
+  for (const a of S.activities || []) {
+    add(a.uiBg?.image, `${a.name} (all pages)`);
+    for (const p of a.pages || []) add(p.bg?.image, `${a.name} · ${p.name || "page"}`);
+    const b = BASE[a.id];
+    if (b) { add(b.uiBg?.image, `${a.name} (all pages)`); for (const p of Object.values(b.pages || {})) add(p.background?.image, `${a.name} · ${p.name || "page"}`); }
+  }
+  for (const r of S.home || []) add(r.bg, `Home group ${r.name || ""}`.trim());
+  return new Map([...u].map(([k, v]) => [k, [...v]]));
+}
+let bgRedraw = null; // the open background dialog, drawn again after Image Fusionner's folder was read
 function openBackground() {
   const a = act(), pg = page();
   if (!a.editable) return;
@@ -2884,12 +2905,74 @@ function openBackground() {
   const st = el("p", { class: "status" });
   const prev = el("div", { class: "bgprev", "aria-label": "Preview" });
   const body = el("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const delSel = new Set(); let delMode = false, delArmed = false;
+  const fusBgName = (t) => remoteName(`${t.label}_${t.h || "x"}`).replace(/\.png$/, ".jpg");
+  const useFus = async (t) => {
+    const id = "custom:" + fusBgName(t);
+    if (BGS.some((x) => x.id === id)) { cur.image = id; st.className = "status"; st.textContent = `${fusBgName(t)} is already on the remote: using it.`; draw(); return; }
+    st.className = "status"; st.textContent = `Making ${t.label} ${full.join(" × ")} and uploading…`;
+    try {
+      const file = new File([t.blob], `${t.label}_${t.h || "x"}.png`, { type: t.blob.type || "image/png" });
+      const { name, data } = await pictureFor(file, "BackgroundImage", full); const rid = await upload("BackgroundImage", name, data);
+      const nb = { id: "custom:" + rid, file: rid, name: rid, css: `url("${imgUrl("BackgroundImage", rid)}")` }; if (!BGS.some((x) => x.id === nb.id)) BGS.push(nb);
+      cur.image = nb.id; st.textContent = `Uploaded ${rid}.`; draw();
+    } catch (e) { st.className = "status err"; st.textContent = `Couldn't use that picture: ${e.message}`; }
+  };
   const draw = () => {
     paintBg(prev, cur.image ? cur : null);
     prev.textContent = cur.image ? "" : "no picture";
+    const uses = bgUses();
+    const unused = BGS.filter((b) => !uses.has(b.id) && b.id !== cur.image);
+    const bgTile = (b) => {
+      const where = uses.get(b.id) || [];
+      const sel = delSel.has(b.id);
+      return el("button", { type: "button", class: "bgtile" + (!delMode && cur.image === b.id ? " on" : "") + (delMode && sel ? " del" : ""), style: `background-image:${b.css};position:relative`, "aria-label": b.name, "aria-pressed": delMode ? String(sel) : null,
+        title: `${b.name}\n${where.length ? "Used on: " + where.join(", ") : b.id === cur.image ? "Picked here, not saved yet" : "Not used anywhere: can be deleted"}`,
+        on: { click: () => { if (delMode) { if (sel) delSel.delete(b.id); else delSel.add(b.id); delArmed = false; } else cur.image = b.id; draw(); } } },
+        sdot(where.length || b.id === cur.image ? "used" : "free", where.length ? `Used (${where.length})` : "Not used"), delMode ? el("span", { class: "bgchk" }, sel ? "✓" : "") : "");
+    };
+    const delBar = !BGS.length ? "" : !delMode
+      ? el("div", { class: "tprow" }, el("span", { class: "hint" }, `${BGS.length} on the remote · ${unused.length} not used  `, el("span", { class: "sdot used inl" }), " used  ", el("span", { class: "sdot free inl" }), " not used"),
+          el("button", { class: "btn small", type: "button", on: { click: () => { delMode = true; delSel.clear(); draw(); } } }, "Delete pictures…"))
+      : (() => {
+          const inUse = [...delSel].filter((id) => uses.has(id));
+          const del = el("button", { class: "btn small danger", type: "button", disabled: !delSel.size }, delArmed ? (inUse.length ? `Delete anyway: ${inUse.length} in use lose their background` : `Click again to delete ${delSel.size} from the remote`) : `Delete ${delSel.size || ""}`.trim());
+          del.addEventListener("click", async () => {
+            if (!delArmed) { delArmed = true; draw(); return; }
+            if (!(await ensureBackup())) { st.className = "status err"; st.textContent = "Nothing deleted: a backup is needed first."; return; }
+            let done = 0; const fails = [];
+            for (const id of [...delSel]) {
+              const b = BGS.find((x) => x.id === id); if (!b) { delSel.delete(id); continue; }
+              try { await api("DELETE", `/resources/BackgroundImage/${enc(b.file || id.replace(/^custom:/, ""))}`); BGS.splice(BGS.indexOf(b), 1); delSel.delete(id); done++; if (cur.image === id) cur.image = ""; }
+              catch (e) { fails.push(`${b.name}: ${e.message}`); }
+            }
+            delArmed = false; if (!delSel.size) delMode = false;
+            st.className = fails.length ? "status err" : "status"; st.textContent = `${done} background picture${done === 1 ? "" : "s"} deleted from the remote.${inUse.length ? ` ${inUse.length} were in use: those pages show no background now.` : ""}${fails.length ? " Not deleted: " + fails.join("; ") : ""}`;
+            renderAll(); draw();
+          });
+          return el("div", { class: "tprow" }, el("b", {}, `${delSel.size} selected`),
+            el("button", { class: "btn small", type: "button", on: { click: () => { for (const b of unused) delSel.add(b.id); delArmed = false; draw(); } } }, `Select the ${unused.length} not used`),
+            el("button", { class: "btn small", type: "button", on: { click: () => { delSel.clear(); delArmed = false; draw(); } } }, "Clear"), del,
+            el("button", { class: "btn small", type: "button", on: { click: () => { delMode = false; delSel.clear(); delArmed = false; draw(); } } }, "Done"),
+            inUse.length ? el("span", { class: "hint", style: "flex-basis:100%;color:#92400e" }, `${inUse.length} of these are used: ${inUse.flatMap((id) => uses.get(id)).slice(0, 4).join(", ")}${inUse.flatMap((id) => uses.get(id)).length > 4 ? "…" : ""}.`) : "");
+        })();
+    // Image Fusionner's Output_Images\Backgrounds, when it's set up in ⚙ Settings
+    let fusBox = "";
+    if (FUS.path()) {
+      if (!FUS.data) FUS.get().then(() => draw());
+      const list = FUS.data?.backgrounds || [];
+      fusBox = el("div", { style: "display:flex;flex-direction:column;gap:6px" },
+        el("div", { class: "tprow" }, el("b", {}, "From Image Fusionner"), el("span", { class: "hint" }, "Output_Images\\Backgrounds"), el("span", { style: "flex:1" }),
+          el("button", { class: "btn small", type: "button", title: "Read the Image Fusionner folder again (after it rendered)", on: { click: () => { bgRedraw = draw; $("#fusdir").click(); } } }, list.length ? "↻ Reload" : "Read the folder…")),
+        list.length ? el("div", { class: "bgtiles" }, ...list.map((t) => {
+          const onRemote = BGS.some((x) => x.id === "custom:" + fusBgName(t));
+          return el("button", { type: "button", class: "bgtile" + (cur.image === "custom:" + fusBgName(t) ? " on" : ""), disabled: delMode, style: `background-image:url("${FUS.url(t)}");position:relative`, "aria-label": "Image Fusionner " + t.label, title: `${t.name} · ${(t.size / 1024).toFixed(0)} KB${onRemote ? " · already on the remote" : " · uploaded when you pick it"}`, on: { click: () => useFus(t) } },
+            onRemote ? sdot("used", "on the remote") : sdot("local", "not on the remote yet"), el("span", { class: "bgnm" }, t.label));
+        })) : el("p", { class: "hint", style: "margin:0" }, FUS.data ? "No pictures in Output_Images\\Backgrounds yet (or the folder wasn't read since): Read the folder…" : "Reading…"));
+    }
     const tiles = el("div", { class: "bgtiles" },
-      el("button", { type: "button", class: "bgtile none" + (!cur.image ? " on" : ""), on: { click: () => { cur.image = ""; draw(); } } }, "None"),
-      ...BGS.map((b) => el("button", { type: "button", class: "bgtile" + (cur.image === b.id ? " on" : ""), title: b.name, style: `background-image:${b.css}`, "aria-label": b.name, on: { click: () => { cur.image = b.id; draw(); } } })),
+      el("button", { type: "button", class: "bgtile none" + (!cur.image ? " on" : ""), disabled: delMode, on: { click: () => { cur.image = ""; draw(); } } }, "None"),
+      ...BGS.map(bgTile),
       (() => { const inp = el("input", { type: "file", accept: "image/*", class: "hidden" }); const btn = el("button", { type: "button", class: "bgtile none", on: { click: () => inp.click() } }, "＋ From computer…");
         inp.addEventListener("change", async () => {
           const file = inp.files?.[0]; if (!file) return;
@@ -2901,7 +2984,7 @@ function openBackground() {
     body.replaceChildren(
       el("p", { class: "hint", style: "margin:0" }, `A full-screen picture behind the buttons of a page. Pictures from your computer are made ${full.join(" × ")} (this remote's screen). Up to 100 background pictures fit on the remote.`),
       el("div", { class: "tprow" }, el("b", {}, "For"), ...[["page", `This page (${pg.name || "page"})`], ["all", `Every page of ${a.name} without its own`]].map(([v, l]) => el("label", {}, el("input", { type: "radio", name: "bgscope", checked: scope === v, on: { change: () => { scope = v; cur = clone(bgOut(v === "page" ? pg.bg : a.uiBg) || { ...cur, image: cur.image }); draw(); } } }), " ", l))),
-      el("div", { class: "bgwrap" }, prev, el("div", { style: "display:flex;flex-direction:column;gap:8px;flex:1;min-width:0" }, tiles,
+      el("div", { class: "bgwrap" }, prev, el("div", { style: "display:flex;flex-direction:column;gap:8px;flex:1;min-width:0" }, el("b", {}, "On the remote"), tiles, delBar, fusBox,
         el("div", { class: "tprow" }, el("label", {}, "Fit ", sel([["fill", "Fill the screen (cut off the rest)"], ["fit", "Show all of it (black bars)"], ["none", "Original size"]], cur.scale, (v) => { cur.scale = v; draw(); }, "Fit")),
           el("label", {}, "Keep ", sel([["top", "the top"], ["center", "the middle"], ["bottom", "the bottom"]], cur.align, (v) => { cur.align = v; draw(); }, "Align"))),
         el("label", {}, "Darken ", el("input", { type: "range", min: "0", max: "80", step: "5", value: String(cur.dim), "aria-label": "Darken", on: { input: (e) => { cur.dim = Number(e.target.value); draw(); } } }), ` ${cur.dim} % (keeps the buttons readable)`))),
@@ -2914,6 +2997,7 @@ function openBackground() {
       } } }, "Use it"), el("button", { class: "btn", type: "button", on: { click: tpClose } }, "Cancel")));
   };
   draw();
+  bgRedraw = draw;
   tpOpen("Page background", body);
 }
 /** The name a picture gets on the remote (letters, digits, . _ -; always .png). */
@@ -3039,7 +3123,7 @@ function fusAddAll(f) {
   const empty = pg.grid.w * pg.grid.h - real.length;
   msg(`Added ${real.length} tiles from ${f.title}, each on its own spot.` + (empty ? ` ${empty} spot${empty === 1 ? " stays" : "s stay"} empty${clear ? ` (${clear} transparent placeholder${clear === 1 ? "" : "s"}: not put on the remote)` : ""}.` : "") + " They're uploaded when you save; click each one to give it a command.", "ok");
 }
-$("#fusdir").addEventListener("change", async (e) => { try { await FUS.take(e.target.files); msg(""); } catch (err) { msg("Tiles not read: " + err.message, "err"); } e.target.value = ""; renderFus(); });
+$("#fusdir").addEventListener("change", async (e) => { try { await FUS.take(e.target.files); msg(""); } catch (err) { msg("Tiles not read: " + err.message, "err"); } e.target.value = ""; renderFus(); if (bgRedraw && !$("#tp-bg").classList.contains("hidden")) bgRedraw(); });
 $("#fq").addEventListener("input", (e) => { fquery = e.target.value; renderFus(); });
 addEventListener("storage", (e) => {
   if (e.key === "scb_fus_at") { FUS.forget(); FUS.get().then(() => { renderLibCount(); if (LIB === "fus") renderFus(); }); }

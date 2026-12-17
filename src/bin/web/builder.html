@@ -3781,8 +3781,13 @@ const FUS = {
       if (!cands.length) throw new Error(`"${picked}" isn't the folder in ⚙ Settings (${want}). Pick that folder, or change the folder in Settings first.`);
     } else if (cands.length > 1) throw new Error(`"${picked}" has ${cands.length} Image_Fusionner folders in it (${cands.join(", ")}): pick just one.`);
     const k = cands[0], ks = k ? k.split("/") : [], layouts = roots.get(k);
-    const tiles = [], left = new Set();
+    const tiles = [], left = new Set(), backgrounds = [];
     for (const { f, parts } of files) {
+      // Output_Images/Backgrounds/…: full-screen pictures for page backgrounds (any depth below it)
+      if (parts.length >= ks.length + 3 && parts[ks.length] === "Output_Images" && /^backgrounds$/i.test(parts[ks.length + 1]) && parts.slice(0, ks.length).join("/") === k) {
+        if (/\.(png|jpe?g|webp)$/i.test(f.name) && f.size <= 20 * 1024 * 1024) backgrounds.push({ name: parts.slice(ks.length + 2).join("/"), size: f.size, mod: f.lastModified || 0, h: await FUS.hash(f), blob: f });
+        continue;
+      }
       if (parts.length !== ks.length + 4 || parts[ks.length] !== "Output_Images" || parts.slice(0, ks.length).join("/") !== k) continue;
       if (!/\.png$/i.test(f.name) || f.size > 64 * 1024) continue;
       const lay = parts[ks.length + 1];
@@ -3790,7 +3795,7 @@ const FUS = {
       tiles.push({ folder: lay + "/" + parts[ks.length + 2], name: f.name, size: f.size, mod: f.lastModified || 0, h: await FUS.hash(f), blob: f });
     }
     const made = new Set(tiles.map((t) => t.folder.split("/")[0].toLowerCase()));
-    const rec = { root: ks[ks.length - 1] || picked, path: want || "", at: Date.now(), tiles, left: [...left].sort(), empty: [...layouts.entries()].filter(([l]) => !made.has(l)).map(([, n]) => n).sort() };
+    const rec = { root: ks[ks.length - 1] || picked, path: want || "", at: Date.now(), tiles, backgrounds: backgrounds.sort((a, b) => a.name.localeCompare(b.name)), left: [...left].sort(), empty: [...layouts.entries()].filter(([l]) => !made.has(l)).map(([, n]) => n).sort() };
     await FUS.save(rec);
     FUS.use(rec);
     return FUS.data;
@@ -3802,7 +3807,7 @@ const FUS = {
     try { localStorage.setItem("scb_fus_at", String(Date.now())); } catch {} // tells the other page (builder / editor) to read them again
   },
   /** Forgets the tiles (the folder in Settings changed): nothing from the old place is shown. */
-  async clear() { const rec = { root: "", path: "", at: 0, tiles: [], left: [], empty: [] }; await FUS.save(rec).catch(() => {}); FUS.use(rec); },
+  async clear() { const rec = { root: "", path: "", at: 0, tiles: [], backgrounds: [], left: [], empty: [] }; await FUS.save(rec).catch(() => {}); FUS.use(rec); },
   /** The Output_Images folder Image Fusionner makes for a layout file name (script.ps1: every && becomes "-"). */
   folderOf(name) {
     const n = /&&/.test(name) ? name.replace(/\s*&&\s*/g, "-").replace(/^-+|-+$/g, "") : name;
@@ -3844,7 +3849,8 @@ const FUS = {
     }).sort((a, b) => a.key.localeCompare(b.key));
     const twice = new Set(folders.map((f) => f.layout).filter((l, i, a) => a.indexOf(l) !== i));
     for (const f of folders) f.title = twice.has(f.layout) ? `${f.layout} · ${f.bg}` : f.layout;
-    return { root: rec.root || "", path: rec.path, at: rec.at || 0, left: rec.left || [], empty: rec.empty || [], folders };
+    const backgrounds = (rec.backgrounds || []).map((b) => ({ key: "Backgrounds/" + b.name, name: b.name, label: b.name.replace(/\.[a-z0-9]+$/i, ""), size: b.size, mod: b.mod || 0, h: b.h || "", blob: b.blob, url: "" }));
+    return { root: rec.root || "", path: rec.path, at: rec.at || 0, left: rec.left || [], empty: rec.empty || [], folders, backgrounds };
   },
   /** Row and column of a tile from its name: …_r<row>c<col>-… or a merged group …_r<R0>-<R1>c<C0>-<C1>-…-<n>.png */
   /** A placeholder Image Fusionner leaves where the layout has no picture (<location>-transparent.png): it keeps the
