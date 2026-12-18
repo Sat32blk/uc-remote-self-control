@@ -484,6 +484,10 @@ details.more summary{cursor:pointer;font-weight:600}
 .tl{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--soft2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;overflow:auto;color:var(--ink)}
 .tl .ts{color:var(--acc);font-weight:700}
 .tl .kp{color:var(--mute)}
+.wzrows{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
+.wzrow{display:grid;grid-template-columns:minmax(150px,1.2fr) 190px 2.6fr;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+.wzrow.off{opacity:.6}.wzname{display:flex;align-items:center;gap:4px;min-width:0}.wzname b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wzopts{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}.wznew{font-size:11px;background:#fef3c7;color:#92400e;border-radius:6px;padding:0 5px;margin-left:4px}
 .wzsteps{display:flex;gap:6px;list-style:none;margin:0;padding:0;font-size:13px;counter-reset:s}
 .wzsteps li{counter-increment:s;padding:4px 10px;border-radius:999px;background:var(--soft);color:var(--mute)}
 .wzsteps li::before{content:counter(s) ". "}
@@ -633,6 +637,7 @@ button.ir-chip{cursor:pointer}.ir-chip.set{background:#eaf1fd;border-color:#c9db
     </div>
 
     <div class="seqcols hidden" id="seqsub">
+      <section class="card" id="seq-wiz" aria-label="Sequence wizard" style="grid-column:1 / -1"></section>
       <section class="card" id="seq-on" aria-label="Start sequence"></section>
       <section class="card" id="seq-off" aria-label="Off sequence"></section>
       <div class="pecol">
@@ -1930,12 +1935,16 @@ function renderSeq() {
   $("#seq-on").replaceChildren(...part("Start sequence", "on", "Runs when the activity starts."));
   $("#seq-off").replaceChildren(...part("Off sequence", "off", "Runs when the activity is turned off (or left, depending on its activity group)."));
   const used = new Set([...q.on, ...q.off].map((x) => x.d).filter(Boolean));
+  const notIn = wizardDevices(a).filter((d) => !used.has(d));
+  $("#seq-wiz").replaceChildren(el("div", { class: "row", style: "gap:10px;align-items:center;flex-wrap:wrap" },
+    el("button", { class: "btn primary", type: "button", id: "seq-wizard", disabled: !a.editable, on: { click: openSeqWizard } }, "✨ Set up start & off sequences…"),
+    el("span", { class: "hint" }, notIn.length ? `${notIn.length} device${notIn.length === 1 ? "" : "s"} used by ${a.name} ${notIn.length === 1 ? "isn't" : "aren't"} in the sequences yet: ${notIn.map((d) => DEV[d]?.name || d).join(", ")}. The wizard puts every device in the right order (and can be run again after you add devices).` : `Puts every device ${a.name} uses in the right power-up and power-down order, with the waits. Run it again after you add devices.`)));
   $("#seq-devs").replaceChildren(el("h2", {}, "Devices in this activity"),
     el("p", { class: "hint", style: "margin:4px 0 8px" }, "Devices a step uses are added to the activity automatically when you save."),
-    el("div", { class: "memb" }, ...[...new Set([...a.devices, ...used])].map((d) => used.has(d) || !DEV[d]?.cmds ? el("span", { class: "chip2" + (used.has(d) ? " on" : ""), title: used.has(d) ? "used in a sequence" : "in the activity" }, DEV[d]?.name || d) : el("button", { type: "button", class: "chip2", title: "Not in the sequences yet: set it up", on: { click: () => openSetup(d) } }, (DEV[d]?.name || d) + " · set up"))),
+    el("div", { class: "memb" }, ...[...new Set([...a.devices, ...used])].map((d) => used.has(d) || !DEV[d]?.cmds ? el("span", { class: "chip2" + (used.has(d) ? " on" : ""), title: used.has(d) ? "used in a sequence" : "in the activity" }, DEV[d]?.name || d) : el("button", { type: "button", class: "chip2", title: "Not in the sequences yet: the wizard puts it in", on: { click: openSeqWizard } }, (DEV[d]?.name || d) + " · not in the sequences"))),
     el("div", { class: "row", style: "margin-top:10px;gap:6px" },
-      sel([["", "+ Add a device…"], ...DEVICES.filter((d) => d.cmds?.length && !inSeq(a, d.id)).map((d) => [d.id, d.name])], "", (v) => { if (v) openSetup(v); }, "Add a device")),
-    el("p", { class: "hint", style: "margin:6px 0 0" }, "Grey devices aren't in the sequences yet: click one to set it up."),
+      sel([["", "+ Add a device…"], ...DEVICES.filter((d) => d.cmds?.length && kindOfDev(d) === "dev" && !a.devices.includes(d.id) && !inSeq(a, d.id)).map((d) => [d.id, d.name])], "", (v) => { if (v) { a.devices.push(v); log(`${DEV[v].name} added to ${a.name}`); renderAll(); } }, "Add a device")),
+    el("p", { class: "hint", style: "margin:6px 0 0" }, "Grey devices aren't in the sequences yet: run ✨ Set up start & off sequences… to put them in."),
     el("button", { class: "btn small", type: "button", style: "margin-top:8px", on: { click: () => setSub("ents") } }, "Sensors, lights and other entities →"));
   renderSeqSettings();
 }
@@ -2084,9 +2093,9 @@ document.addEventListener("click", (e) => { if (ENTST.open && !e.target.closest?
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ENTST.open) { ENTST.open = false; renderEnts(); $("#ent-add")?.focus(); } });
 
 // =============================================================================================
-// Guided device setup: opens when a device that isn't in the activity's start/off sequences is put
-// on a screen button or physical key (or added on Start/Stop). 1 what kind of device, 2 a few questions
-// for that kind, 3 review. Its steps are inserted where they belong, with the recommended waits:
+// Guided sequence setup (Start/Stop › ✨ Set up start & off sequences…): the kinds of device and their order.
+// Every device the activity uses gets a kind and a few answers; both sequences are rebuilt
+// (kinds, in order; re-run after adding devices):
 //   on : display → 1.5 s → sources → 2.0 s → receiver (+ input) → 3.0 s → amps/subs → (home steps)
 //   off: amps/subs → 1.0 s → receiver → 1.0 s → display → 0.5 s → sources → (home steps)
 // =============================================================================================
@@ -2121,76 +2130,70 @@ const kindOf = (d) => KIND[d] || guessKind(d);
 const inputsOf = (d) => INPUTS[d] || (DEV[d]?.cmds || []).filter((c) => c.startsWith("select source · ")).map((c) => c.slice(16));
 const haCmds = (d) => (DEV[d]?.cmds || []).slice();
 function inSeq(a, d) { const q = SEQ[a.id]; return !!q && [...q.on, ...q.off].some((x) => x.d === d); }
-function needsSetup(v) {
-  const d = v && v.split(" · ")[0], a = act();
-  if (d && a.editable && DEV[d]?.cmds && kindOfDev(DEV[d]) === "dev" && !inSeq(a, d) && !SKIP[a.id]?.has(d)) openSetup(d);
+function needsSetup() {} // (the wizard no longer pops up when a device is put on a button: it's run from Start/Stop)
+/**
+ * Start & off sequence wizard (Start/Stop › ✨ Set up sequences…): every device the activity uses, each with its kind and
+ * a few answers; it writes both sequences in the right order with the recommended waits. Run it again after adding
+ * devices: it starts from what the sequences do now (inputs, apps, off steps, kinds), and steps that aren't a
+ * device's own (macros, devices left out) are kept at the end.
+ */
+let WZ = null; // { act, step, rows: [{ d, use, kind, input, app, start, end, on, off, wait, projector }] }
+const WAITS = {}; // device -> its wait after turning on, as last chosen
+function wizardDevices(a) {
+  const q = SEQ[a.id] || { on: [], off: [] };
+  const ids = new Set([...neededDevices(a), ...[...q.on, ...q.off].map((x) => x.d).filter(Boolean)]);
+  return [...ids].filter((d) => DEV[d]?.cmds?.length && kindOfDev(DEV[d]) === "dev");
 }
-let WZ = null; // { act, d, step, kind, o: answers }
-function openSetup(d) {
-  WZ = { act: act(), d, step: 1, kind: kindOf(d), o: {} };
-  setKind(WZ.kind, false);
+function rowFor(a, d) {
+  const q = SEQ[a.id] || { on: [], off: [] }, k = kindOf(d), inp = inputsOf(d);
+  const ons = q.on.filter((x) => x.d === d), offs = q.off.filter((x) => x.d === d), known = ons.length + offs.length > 0;
+  const src = ons.find((x) => x.t === "cmd" && x.label?.startsWith("select source · "))?.label.slice(16) || "";
+  const firstCmd = (l) => l.find((x) => x.t === "cmd")?.label || "";
+  return { d, use: known || k !== "ha", kind: k, input: known ? src : inp[0] || "", app: known ? src : "", start: firstCmd(ons), end: firstCmd(offs),
+    on: known ? ons.some((x) => x.t === "on") : true, off: known ? offs.some((x) => x.t === "off") : true,
+    wait: WAITS[d] ?? WAIT_ON[k] ?? 0, projector: /projector|epson|beamer/i.test(DEV[d]?.name || ""), isNew: !known };
+}
+function openSeqWizard() {
+  const a = act();
+  if (!a.editable) { msg(lockText(a), "err"); return; }
+  const rows = wizardDevices(a).map((d) => rowFor(a, d));
+  rows.sort((x, y) => ON_RANK[x.kind] - ON_RANK[y.kind] || (DEV[x.d]?.name || "").localeCompare(DEV[y.d]?.name || ""));
+  WZ = { act: a, step: 1, rows };
   $("#wz-bg").classList.remove("hidden");
   renderSetup();
-  $("#wz .kind.on")?.focus();
+  $("#wz select, #wz input")?.focus();
 }
+const openSetup = () => openSeqWizard();
 function closeSetup() { WZ = null; $("#wz-bg").classList.add("hidden"); }
-function setKind(k, advance) {
-  const W = WZ, d = W.d, inp = inputsOf(d);
-  W.kind = k;
-  W.o = {
-    display: { input: inp[0] || "", projector: /projector|epson|beamer/i.test(DEV[d].name), off: true, wait: WAIT_ON.display },
-    avr: { input: inp[0] || "", off: true, wait: WAIT_ON.avr },
-    source: { app: "", off: true, wait: WAIT_ON.source },
-    amp: { off: true },
-    ha: { start: "", end: "" },
-    other: { on: true, off: true }
-  }[k];
-  if (advance) { W.step = 2; renderSetup(); }
-}
-/** The new device's own steps. */
-function deviceSteps(W) {
-  const d = W.d, o = W.o, k = W.kind, on = [], off = [], n = (x) => ({ ...x, _new: true });
-  const cmd = (label) => label === "on" ? n({ t: "on", d }) : label === "off" ? n({ t: "off", d }) : n({ t: "cmd", d, label });
-  if (k === "ha") { if (o.start) on.push(cmd(o.start)); if (o.end) off.push(cmd(o.end)); return { on, off }; }
-  if (k !== "other" || o.on) on.push(n({ t: "on", d }));
-  if ((k === "display" || k === "avr") && o.input) on.push(n({ t: "cmd", d, label: "select source · " + o.input }));
-  if (k === "source" && o.app) on.push(n({ t: "cmd", d, label: "select source · " + o.app }));
-  if (o.off) off.push(n({ t: "off", d }));
+/** One device's steps, from its answers. */
+function rowSteps(r) {
+  const d = r.d, on = [], off = [];
+  if (r.kind === "ha") { if (r.start) on.push({ t: "cmd", d, label: r.start }); if (r.end) off.push({ t: "cmd", d, label: r.end }); return { on, off }; }
+  if (r.kind !== "other" || r.on) on.push({ t: "on", d });
+  if ((r.kind === "display" || r.kind === "avr") && r.input) on.push({ t: "cmd", d, label: "select source · " + r.input });
+  if (r.kind === "source" && r.app) on.push({ t: "cmd", d, label: "select source · " + r.app });
+  if (r.off) off.push({ t: "off", d });
   return { on, off };
 }
-/** Put the device's steps into one sequence where its kind belongs, adding the recommended waits. */
-function insertInto(list, add, which, W) {
-  const out = list.map((x) => ({ ...x }));
-  if (!add.length) return out;
-  const R = which === "on" ? ON_RANK : OFF_RANK, r = R[W.kind];
-  const rk = (x) => (x.d ? R[kindOf(x.d)] : 9);
-  const waitAfter = (k) => which === "on" ? (k === W.kind ? W.o.wait ?? WAIT_ON[k] : WAIT_ON[k]) : WAIT_OFF[k];
-  const why = (k) => (which === "on" ? WHY_ON : WHY_OFF)[k] || "";
-  if (r >= 4) { out.push(...add); return out; } // home steps and "other": after the AV steps
-  let last = -1;
-  out.forEach((x, i) => { if (x.t === which && rk(x) <= r) last = i; });
-  let pos = 0, newGroup = true;
-  if (last >= 0) {
-    pos = last + 1;
-    while (pos < out.length && out[pos].t === "cmd" && out[pos].d === out[last].d) pos++; // keep a device's own commands with it
-    const lk = kindOf(out[last].d);
-    if (R[lk] < r) {
-      let waited = false;
-      while (pos < out.length && (out[pos].t === "wait" || (out[pos].t === "cmd" && rk(out[pos]) <= r))) { if (out[pos].t === "wait") waited = true; pos++; }
-      const w = waitAfter(lk);
-      if (!waited && w) { out.splice(pos, 0, { t: "wait", ms: w * 1000, why: why(lk), _new: true }); pos++; }
-    } else newGroup = false; // same kind as the step before: shares its wait
-  }
-  const ins = [...add];
-  const later = out.slice(pos).some((x) => x.t === which && rk(x) > r && rk(x) < 4);
-  const w = waitAfter(W.kind);
-  if (newGroup && later && out[pos]?.t !== "wait" && w) ins.push({ t: "wait", ms: w * 1000, why: why(W.kind), _new: true });
-  out.splice(pos, 0, ...ins);
-  return out;
-}
+/** Both sequences, rebuilt: groups by kind in power-up / power-down order, a wait after a group when more follow. */
 function plannedSeq(W) {
-  const q = SEQ[W.act.id] || { on: [], off: [] }, s = deviceSteps(W);
-  return { on: insertInto(q.on, s.on, "on", W), off: insertInto(q.off, s.off, "off", W) };
+  const rows = W.rows.filter((r) => r.use), q = SEQ[W.act.id] || { on: [], off: [] }, mine = new Set(rows.map((r) => r.d));
+  const build = (which, order, waitOf, whyOf) => {
+    const groups = order.map((k) => [k, rows.filter((r) => r.kind === k).flatMap((r) => rowSteps(r)[which]), rows.filter((r) => r.kind === k)]).filter(([, st]) => st.length);
+    const out = [];
+    groups.forEach(([k, st, rs], i) => {
+      out.push(...st);
+      const w = waitOf(k, rs);
+      if (w && i < groups.length - 1) out.push({ t: "wait", ms: Math.round(w * 1000), why: whyOf[k] || "" });
+    });
+    // steps that aren't one of these devices' own (macros, waits around them, devices left out): kept, at the end
+    const kept = q[which].filter((x) => x.t === "macro" || (x.d && !mine.has(x.d) && x.t !== "wait")).map((x) => ({ ...x, _keep: true }));
+    return [...out, ...kept];
+  };
+  return {
+    on: build("on", ["display", "source", "avr", "amp", "ha", "other"], (k, rs) => (WAIT_ON[k] !== undefined ? Math.max(...rs.map((r) => Number(r.wait) || 0)) : 0), WHY_ON),
+    off: build("off", ["amp", "avr", "display", "source", "ha", "other"], (k, rs) => (k === "display" && !rs.some((r) => r.projector) ? 0 : WAIT_OFF[k] || 0), WHY_OFF),
+  };
 }
 function timeline(steps, title, end) {
   const pre = el("div", { class: "tl" });
@@ -2209,72 +2212,49 @@ function timeline(steps, title, end) {
 }
 function renderSetup() {
   const W = WZ; if (!W) return;
-  const a = W.act, D = DEV[W.d], o = W.o;
-  const stepper = el("ol", { class: "wzsteps" }, ...["What it is", "Options", "Check & add"].map((s, i) => el("li", { class: i + 1 === W.step ? "on" : i + 1 < W.step ? "done" : "" }, s)));
-  const q = (label, ctl, hint) => el("div", { class: "wzq" }, el("div", { class: "wzql" }, label), el("div", {}, ctl, hint ? el("div", { class: "hint" }, hint) : ""));
-  const yes = (k, text) => el("label", { class: "ck" }, el("input", { type: "checkbox", checked: !!o[k], on: { change: (e) => { o[k] = e.target.checked; } } }), " " + text);
-  const secs = (k, hint) => el("span", {}, el("input", { type: "number", min: "0", step: "0.5", value: o[k], style: "width:70px", "aria-label": "Seconds", on: { change: (e) => { o[k] = Number(e.target.value) || 0; } } }), " s", hint ? el("span", { class: "hint" }, "  " + hint) : "");
+  const a = W.act;
+  const stepper = el("ol", { class: "wzsteps" }, ...["Devices", "Check & apply"].map((t, i) => el("li", { class: i + 1 === W.step ? "on" : i + 1 < W.step ? "done" : "" }, t)));
+  const btn = (t, f, cls = "btn") => el("button", { class: cls, type: "button", on: { click: f } }, t);
   let body;
   if (W.step === 1) {
-    body = [el("p", { style: "margin:0" }, `What kind of device is `, el("b", {}, D.name), `?`),
-      el("div", { class: "kinds" }, ...KINDS.map(([k, n, h]) => el("button", { type: "button", class: "kind" + (k === W.kind ? " on" : ""), "aria-pressed": String(k === W.kind), on: { click: () => setKind(k, true) } }, el("b", {}, n), el("span", { class: "hint" }, h)))),
-      KIND[W.d] ? el("p", { class: "hint", style: "margin:0" }, "You told us before; pick again to change it.") : el("p", { class: "hint", style: "margin:0" }, "Our guess is highlighted.")];
-  } else if (W.step === 2) {
-    const k = W.kind, inp = inputsOf(W.d), rows = [];
-    if (k === "display") {
-      rows.push(q("TV or projector?", sel([["tv", "TV"], ["proj", "Projector"]], o.projector ? "proj" : "tv", (v) => { o.projector = v === "proj"; }, "TV or projector")));
-      rows.push(q(`Which input for ${a.name}?`, inp.length ? sel([["", "Leave the input alone"], ...inp.map((x) => [x, x])], o.input, (v) => { o.input = v; }, "Input") : el("span", { class: "hint" }, "This device doesn't report its inputs."), "Set right after it turns on."));
-      rows.push(q("Wait after it turns on", secs("wait", "recommended 1.5 s: panel / lamp warm-up")));
-      rows.push(q("When the activity ends", yes("off", "Turn it off"), "Projectors get a 0.5 s pause to start cooling down before the sources go off."));
-    } else if (k === "avr") {
-      rows.push(q(`Which input for ${a.name}?`, inp.length ? sel([["", "Leave the input alone"], ...inp.map((x) => [x, x])], o.input, (v) => { o.input = v; }, "Input") : el("span", { class: "hint" }, "This device doesn't report its inputs."), "The input your source is plugged into."));
-      rows.push(q("Wait after it turns on", secs("wait", "recommended 3 s: HDMI/HDCP handshake, DSP boots")));
-      rows.push(q("When the activity ends", yes("off", "Turn it off")));
-    } else if (k === "source") {
-      rows.push(q("Open an app when it starts?", inp.length ? sel([["", "No, just turn it on"], ...inp.map((x) => [x, x])], o.app, (v) => { o.app = v; }, "App") : el("span", { class: "hint" }, "This device doesn't list apps."), "Optional."));
-      rows.push(q("Wait after it turns on", secs("wait", "recommended 2 s: video settles before the receiver's HDMI handshake")));
-      rows.push(q("When the activity ends", yes("off", "Turn it off")));
-    } else if (k === "amp") {
-      rows.push(q("Turns on", el("span", {}, "Last, after the receiver."), "Nothing to choose."));
-      rows.push(q("When the activity ends", yes("off", "Turn it off first"), "Then a 1 s pause, so the receiver doesn't pop."));
-    } else if (k === "ha") {
-      const c = haCmds(W.d).map((x) => [x, x]);
-      rows.push(q("When the activity starts", sel([["", "Do nothing"], ...c], o.start, (v) => { o.start = v; }, "At start"), "Runs once the AV devices are on, e.g. dim the lights."));
-      rows.push(q("When the activity ends", sel([["", "Do nothing"], ...c], o.end, (v) => { o.end = v; }, "At end"), "Runs after everything is off, e.g. lights back to 100 %."));
-    } else {
-      rows.push(q("When the activity starts", yes("on", "Turn it on"), "At the end of the start sequence."));
-      rows.push(q("When the activity ends", yes("off", "Turn it off"), "At the end of the off sequence."));
-    }
-    body = [el("p", { style: "margin:0" }, el("b", {}, D.name), ` · ${KIND_NAME[W.kind]}`), el("div", { class: "wzqs" }, ...rows)];
+    const opt = (r) => {
+      const inp = inputsOf(r.d), ch = (k) => (e) => { r[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; };
+      const pick = (k, first, label) => (inp.length ? sel([["", first], ...inp.map((x) => [x, x])], r[k], (v) => { r[k] = v; }, label) : el("span", { class: "hint" }, "no inputs reported"));
+      const secs = () => el("span", { class: "hint" }, "wait ", el("input", { type: "number", min: "0", step: "0.5", value: r.wait, style: "width:60px", "aria-label": `Wait after ${DEV[r.d].name} turns on`, on: { change: (e) => { r.wait = Number(e.target.value) || 0; } } }), " s");
+      const offBox = (t = "off at the end") => el("label", { class: "ck" }, el("input", { type: "checkbox", checked: r.off, "aria-label": `Turn ${DEV[r.d].name} off at the end`, on: { change: ch("off") } }), " " + t);
+      if (r.kind === "display") return [sel([["tv", "TV"], ["proj", "Projector"]], r.projector ? "proj" : "tv", (v) => { r.projector = v === "proj"; }, "TV or projector"), pick("input", "input: leave it", `Input of ${DEV[r.d].name}`), secs(), offBox()];
+      if (r.kind === "avr") return [pick("input", "input: leave it", `Input of ${DEV[r.d].name}`), secs(), offBox()];
+      if (r.kind === "source") return [pick("app", "no app, just on", `App of ${DEV[r.d].name}`), secs(), offBox()];
+      if (r.kind === "amp") return [el("span", { class: "hint" }, "on last, off first"), offBox()];
+      if (r.kind === "ha") { const c = haCmds(r.d).map((x) => [x, x]); return [sel([["", "at start: nothing"], ...c], r.start, (v) => { r.start = v; }, `At start: ${DEV[r.d].name}`), sel([["", "at end: nothing"], ...c], r.end, (v) => { r.end = v; }, `At end: ${DEV[r.d].name}`)]; }
+      return [el("label", { class: "ck" }, el("input", { type: "checkbox", checked: r.on, on: { change: ch("on") } }), " on at the start"), offBox()];
+    };
+    const rowEl = (r) => el("div", { class: "wzrow" + (r.use ? "" : " off") },
+      el("label", { class: "ck wzname" }, el("input", { type: "checkbox", checked: r.use, "aria-label": `Use ${DEV[r.d].name}`, on: { change: (e) => { r.use = e.target.checked; renderSetup(); } } }), " ", el("b", {}, DEV[r.d].name), r.isNew ? el("span", { class: "wznew" }, "new") : ""),
+      sel(KINDS.map(([k, n]) => [k, n]), r.kind, (v) => { r.kind = v; if (WAIT_ON[v] !== undefined && !WAITS[r.d]) r.wait = WAIT_ON[v]; renderSetup(); }, `Kind of ${DEV[r.d].name}`),
+      el("div", { class: "wzopts" }, ...(r.use ? opt(r) : [el("span", { class: "hint" }, "left out of the sequences")])));
+    body = W.rows.length
+      ? [el("p", { style: "margin:0" }, `The devices ${a.name} uses, in the order they turn on. Check each one's kind and answers; the next step shows both sequences before anything changes.`),
+         el("div", { class: "wzrows" }, ...W.rows.map(rowEl)),
+         el("p", { class: "hint", style: "margin:0" }, "Power-up order: display → sources → receiver → amps / subwoofers → lights and the rest, with a wait after each group. Off: the reverse, amps first.")]
+      : [el("p", {}, `${a.name} doesn't use any devices yet: put some on its buttons or pages (or add them under Entities), then run this again.`)];
   } else {
-    const p = plannedSeq(W), nOn = p.on.filter((x) => x._new).length, nOff = p.off.filter((x) => x._new).length;
-    body = [el("p", { style: "margin:0" }, nOn + nOff ? `Highlighted lines are added: ${nOn} in the start sequence, ${nOff} in the off sequence. Everything else stays as it is.` : "No steps to add: the device is only added to the activity."),
-      el("div", { class: "wzgrid" }, el("div", {}, ...timeline(p.on, "Start sequence", "SYSTEM READY")), el("div", {}, ...timeline(p.off, "Off sequence", "SYSTEM SHUTDOWN COMPLETE"))),
-      el("p", { class: "hint", style: "margin:0" }, "You can fine-tune the order and waits afterwards on Activities › Start/Stop.")];
+    const p = plannedSeq(W), kept = [...p.on, ...p.off].filter((x) => x._keep).length;
+    const mark = (l) => l.map((x) => (x._keep ? { ...x, _new: true } : x));
+    body = [el("p", { style: "margin:0" }, `This replaces ${a.name}'s start and off sequences.` + (kept ? ` Highlighted: ${kept} step${kept === 1 ? "" : "s"} that aren't a device's own (macros, devices left out), kept at the end.` : "")),
+      el("div", { class: "wzgrid" }, el("div", {}, ...timeline(mark(p.on), "Start sequence", "SYSTEM READY")), el("div", {}, ...timeline(mark(p.off), "Off sequence", "SYSTEM SHUTDOWN COMPLETE"))),
+      el("p", { class: "hint", style: "margin:0" }, "You can fine-tune the steps afterwards here, or run the wizard again after adding devices. Nothing goes to the remote until you save.")];
   }
-  const btn = (t, f, cls = "btn") => el("button", { class: cls, type: "button", on: { click: f } }, t);
-  const foot = el("div", { class: "row", style: "justify-content:space-between;gap:8px" },
-    el("div", { class: "row", style: "gap:8px" }, btn("Cancel", closeSetup), W.step === 1 ? btn("Add without steps", skipSetup) : ""),
+  const foot = el("div", { class: "row", style: "justify-content:space-between;gap:8px" }, btn("Cancel", closeSetup),
     el("div", { class: "row", style: "gap:8px" }, W.step > 1 ? btn("Back", () => { W.step--; renderSetup(); }) : "",
-      W.step < 3 ? btn("Next", () => { W.step++; renderSetup(); }, "btn primary") : btn("Add to start & off sequences", applySetup, "btn primary")));
-  $("#wz").replaceChildren(
-    el("div", { class: "ic" }, el("h2", { id: "wz-title" }, `Set up ${D.name} in ${a.name}`), btn("✕", closeSetup, "btn small")),
-    el("p", { class: "hint", style: "margin:0" }, `${D.name} isn't in ${a.name}'s start and off sequences yet. A few questions and it's added in the right order.`),
-    stepper, ...body, foot);
-}
-function skipSetup() {
-  const W = WZ, a = W.act;
-  if (!a.devices.includes(W.d)) a.devices.push(W.d);
-  (SKIP[a.id] ||= new Set()).add(W.d);
-  log(`${DEV[W.d].name} added to ${a.name} without start/off steps`);
-  closeSetup(); renderAll();
+      W.step < 2 ? (W.rows.length ? btn("Next", () => { W.step++; renderSetup(); }, "btn primary") : "") : btn("Apply to start & off sequences", applySetup, "btn primary")));
+  $("#wz").replaceChildren(el("div", { class: "ic" }, el("h2", { id: "wz-title" }, `Start & off sequences of ${a.name}`), btn("✕", closeSetup, "btn small")), stepper, ...body, foot);
 }
 function applySetup() {
-  const W = WZ, a = W.act, p = plannedSeq(W), strip = (l) => l.map(({ why, _new, ...x }) => x);
-  if (!a.devices.includes(W.d)) a.devices.push(W.d);
-  KIND[W.d] = W.kind;
+  const W = WZ, a = W.act, p = plannedSeq(W), strip = (l) => l.map(({ why, _new, _keep, ...x }) => x);
+  for (const r of W.rows) { KIND[r.d] = r.kind; if (WAIT_ON[r.kind] !== undefined) WAITS[r.d] = Number(r.wait) || 0; if (r.use && !a.devices.includes(r.d)) a.devices.push(r.d); }
   SEQ[a.id] = { ...(SEQ[a.id] || {}), on: strip(p.on), off: strip(p.off), devices: a.devices };
-  log(`${DEV[W.d].name} set up in ${a.name} as ${KIND_NAME[W.kind].toLowerCase()} (${p.on.filter((x) => x._new).length} start steps, ${p.off.filter((x) => x._new).length} off steps)`);
+  log(`Start & off sequences of ${a.name} set up by the wizard (${p.on.length} start steps, ${p.off.length} off steps)`);
   closeSetup(); renderAll();
 }
 $("#wz-bg").addEventListener("click", (e) => { if (e.target.id === "wz-bg") closeSetup(); });
