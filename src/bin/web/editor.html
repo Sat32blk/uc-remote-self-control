@@ -1555,7 +1555,7 @@ function fits(pg, loc, size, ignoreId) {
   return null;
 }
 function itemAt(pg, x, y) { return pg.items.find((it) => x >= it.loc.x && x < it.loc.x + it.size.w && y >= it.loc.y && y < it.loc.y + it.size.h); }
-const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4], slider: [4, 1], number: [4, 1] };
+const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4], slider: [2, 1], number: [4, 1] }; // (a slider is at least 2 × 1: drop it small, then make it bigger)
 const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view", slider: "Slider", number: "Number" };
 
 // ---------------------------------------------------------------------------------------------
@@ -1646,6 +1646,7 @@ function dropOnGrid(t) {
       if (!it.entity) dropMsg("There's no number on your remote yet: pick one under Not added yet in Device.");
       it.raw = { number: { display_mode: "auto" } };
     }
+    if (DRAG.type === "slider" && t.size.w * t.size.h < 2) { dropMsg("A slider needs 2 squares side by side (or one above the other): drop it where 2 × 1 is free.", "err"); return; }
     if (DRAG.type === "webview") {
       if (t.size.w < 3 || t.size.h < 3) { dropMsg("A web view needs at least 3 × 3 squares: make room, or drop it where 3 × 3 is free.", "err"); return; }
       const other = act().pages.find((p) => p.items.some((x) => x.type === "webview"));

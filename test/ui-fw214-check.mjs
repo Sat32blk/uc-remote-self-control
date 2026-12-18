@@ -108,7 +108,7 @@ await pg.selectOption("select[aria-label='Shown as']", "stepper");
 await pg.screenshot({ path: SH + "/sliders.png" });
 await save();
 const sl = w.pages[0].items.find((x) => x.type === "slider"), nu = w.pages[0].items.find((x) => x.type === "number");
-ok(sl?.slider?.entity_id === MOCK.TV && sl.slider.feature === "volume" && sl.slider.style === "bar" && sl.slider.max === 60 && sl.size.width === 4 && sl.text === "Volume", "saved: a 4 × 1 volume slider, bar look, up to 60: " + JSON.stringify(sl?.slider));
+ok(sl?.slider?.entity_id === MOCK.TV && sl.slider.feature === "volume" && sl.slider.style === "bar" && sl.slider.max === 60 && sl.size.width === 2 && sl.size.height === 1 && sl.text === "Volume", "saved: a 2 × 1 volume slider (the smallest, its starting size), bar look, up to 60: " + JSON.stringify(sl?.slider));
 ok(nu?.number?.number_id === NUM && nu.number.display_mode === "stepper", "saved: the number widget as − value +: " + JSON.stringify(nu?.number));
 ok(w.entity_ids.includes(MOCK.TV), "the slider's device is in the activity");
 await open();
