@@ -49,7 +49,7 @@ await pg.click("#seq-wizard");
 await pg.waitForSelector("#wz .wzrow");
 const rows = await pg.$$eval("#wz .wzrow", (rs) => rs.map((r) => [r.querySelector("b").textContent, r.querySelector("select").value, r.querySelector("input[type=checkbox]").checked]));
 ok(JSON.stringify(rows.map((r) => r[0])) === JSON.stringify(["Living Room TV", "Living Room Roku", "Marantz Receiver", "Table Lamp"]) && rows[2][1] === "avr" && rows[3][1] === "ha" && rows[3][2] === false, "every device the activity uses, in power-up order, with its kind (the lamp off by default): " + JSON.stringify(rows));
-ok(await pg.$eval(`select[aria-label="Input of Living Room TV"]`, (x) => x.value) === "HDMI 2", "re-run starts from the sequences: the TV's input HDMI 2 is kept");
+ok(await pg.$eval(`select[aria-label="Input of Living Room TV"]`, (x) => x.value) === "select source · HDMI 2", "re-run starts from the sequences: the TV's input HDMI 2 is kept");
 const inp = await pg.$eval(`select[aria-label="Input of Marantz Receiver"]`, (x) => [...x.options].map((o) => o.value));
 if (inp.length > 1) await pg.selectOption(`select[aria-label="Input of Marantz Receiver"]`, inp[1]);
 await pg.click("#wz button:has-text('Next')");
@@ -59,11 +59,36 @@ ok(await pg.$eval("#wz-bg", (x) => x.classList.contains("hidden")), "applied and
 await save();
 const on = w.sequences.on.map((x) => x.type === "delay" ? "wait " + x.delay : (x.command.entity_id.split(".").pop() + " " + x.command.cmd_id.replace("media_player.", "") + (x.command.params?.source ? " " + x.command.params.source : "")));
 const off = w.sequences.off.map((x) => x.type === "delay" ? "wait " + x.delay : (x.command.entity_id.split(".").pop() + " " + x.command.cmd_id.replace("media_player.", "")));
-ok(JSON.stringify(on.slice(0, 7)) === JSON.stringify(["TV1 on", "TV1 select_source HDMI 2", "wait 1500", "ROKU1 on", "wait 2000", "AVR1 on", "AVR1 select_source " + (inp[1] || "")].slice(0, inp.length > 1 ? 7 : 6)), "start: display, wait, source, wait, receiver (+ input): " + JSON.stringify(on));
+ok(JSON.stringify(on.slice(0, 7)) === JSON.stringify(["TV1 on", "TV1 select_source HDMI 2", "wait 1500", "ROKU1 on", "wait 2000", "AVR1 on", "AVR1 select_source " + (inp[1] || "").replace("select source · ", "")].slice(0, inp.length > 1 ? 7 : 6)), "start: display, wait, source, wait, receiver (+ input): " + JSON.stringify(on));
 ok(JSON.stringify(off) === JSON.stringify(["AVR1 off", "wait 1000", "TV1 off", "ROKU1 off"]), "off: receiver first, wait, then the TV and the Roku: " + JSON.stringify(off));
 ok(w.entity_ids.includes(MOCK.AVR), "the receiver is in the activity");
 // run it again: nothing new, same result
 await pg.click("#seq-wizard"); await pg.click("#wz button:has-text('Next')"); await pg.click("#wz button:has-text('Apply')");
 ok(await pg.$eval("#save", (x) => x.disabled), "running it again gives the same sequences (nothing to save)");
+// add a device in the wizard: the receiver's IR remote goes to its place, and its IR input codes are its inputs
+await pg.click("#seq-wizard"); await pg.waitForSelector("#wz .wzrow");
+const addOpts = await pg.$eval(`select[aria-label="Add a device to the sequences"]`, (x) => [...x.options].map((o) => o.textContent));
+ok(addOpts.some((t) => /Receiver IR/.test(t)) && !addOpts.some((t) => /Energy dashboard|TV Apps/.test(t)), "the wizard offers devices to add (not web views or lists): " + addOpts.join(", "));
+await pg.selectOption(`select[aria-label="Add a device to the sequences"]`, MOCK.IR);
+const order = await pg.$$eval("#wz .wzrow", (rs) => rs.map((r) => r.querySelector("b").textContent));
+ok(order.indexOf("Receiver IR") === order.indexOf("Marantz Receiver") + 1 || order.indexOf("Receiver IR") === order.indexOf("Marantz Receiver") - 1, "an added receiver goes next to the other receiver (power-up order): " + order.join(" → "));
+const irIn = await pg.$eval(`select[aria-label="Input of Receiver IR"]`, (x) => [...x.options].map((o) => o.value));
+ok(irIn.includes("INPUT_HDMI_1") && !irIn.includes("POWER_ON"), "an IR device's inputs are its input codes: " + irIn.join(", "));
+await pg.selectOption(`select[aria-label="Input of Receiver IR"]`, "INPUT_HDMI_1");
+// move it by kind: make it an amp → it goes after the receivers
+await pg.selectOption(`select[aria-label="Kind of Receiver IR"]`, "amp");
+const order2 = await pg.$$eval("#wz .wzrow", (rs) => rs.map((r) => r.querySelector("b").textContent));
+ok(order2[order2.length - 2] === "Receiver IR" || order2.indexOf("Receiver IR") > order2.indexOf("Marantz Receiver"), "changing its kind moves it: " + order2.join(" → "));
+await pg.selectOption(`select[aria-label="Kind of Receiver IR"]`, "avr");
+await pg.selectOption(`select[aria-label="Input of Receiver IR"]`, "INPUT_HDMI_1");
+await pg.click("#wz button:has-text('Next')"); await pg.click("#wz button:has-text('Apply')"); await save();
+const ir = w.sequences.on.filter((x) => x.command?.entity_id === MOCK.IR).map((x) => x.command.cmd_id);
+ok(JSON.stringify(ir) === JSON.stringify(["remote.on", "INPUT_HDMI_1"]) || ir.includes("INPUT_HDMI_1"), "saved: the IR receiver turns on and sends its input code: " + JSON.stringify(ir));
+// a TV whose driver gives no source list but reports one while on
+const tvx = "samsung.main.tv9"; MOCK.S.entities.push({ entity_id: tvx, entity_type: "media_player", integration_id: "tvdrv.main", name: { en: "Bedroom TV" }, features: ["on_off", "select_source"], attributes: { state: "ON", source_list: ["TV", "HDMI1", "HDMI2"] } });
+await open(); await pg.click("#mode-pages"); await pg.click("#sub-seq"); await pg.click("#seq-wizard");
+await pg.selectOption(`select[aria-label="Add a device to the sequences"]`, tvx);
+const tvIn = await pg.$eval(`select[aria-label="Input of Bedroom TV"]`, (x) => [...x.options].map((o) => o.textContent));
+ok(tvIn.includes("HDMI2"), "a TV's inputs from the source list it reports: " + tvIn.join(", "));
 ok(!errs.length, "no page errors " + errs.join("; "));
 await b.close(); process.exit(fails ? 1 : 0);
