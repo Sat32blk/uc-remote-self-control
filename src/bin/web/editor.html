@@ -177,6 +177,14 @@ button.slider::before{content:"";width:82%;height:3px;border-radius:2px;backgrou
 .item.slider.vert .track{width:10px;height:auto;flex:1;min-height:20px;margin:0 auto;display:flex;flex-direction:column;justify-content:flex-end}.item.slider.vert .track i{width:100%;flex:none}
 .item.slider.vert .track.bar{width:auto;align-self:stretch;margin:0 4px}.item.slider.vert .track.bar .in{align-items:flex-start;justify-content:center;padding:8px 2px;white-space:normal;text-align:center;font-size:11px;overflow-wrap:anywhere}
 .item.slider.vert .step{flex-direction:column-reverse;flex:1;justify-content:space-around}
+.item.toggle{flex-direction:row;justify-content:space-between;padding:4px 12px;gap:8px}.item.toggle.top{flex-direction:column;justify-content:center}
+.item.toggle .lbl{font-size:12px;color:#e5e7eb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.item .sw{flex:none;width:40px;height:22px;border-radius:11px;background:#4b5563;position:relative}.item .sw i{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#e5e7eb;transition:left .15s}
+.item .sw.on{background:#2563eb}.item .sw.on i{left:21px}
+.item.color_wheel{padding:6px;gap:4px}.item.color_wheel.bottom{flex-direction:column-reverse}.item.color_wheel .lbl{font-size:12px;color:#e5e7eb}
+.item .wheel{flex:1;min-height:0;aspect-ratio:1;max-width:100%;border-radius:50%;position:relative;background:radial-gradient(circle,#fff 0,rgba(255,255,255,0) 70%),conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
+.item .wheel .mk{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #000}
+.pal.off{opacity:.45;cursor:not-allowed}
 .item .step{display:flex;align-items:center;justify-content:space-between;font-size:13px}.item .step b{width:24px;height:24px;border-radius:50%;background:#3a3f48;display:grid;place-items:center}
 .item.webview .wv{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:100%;text-align:center;font-size:12px}
 .item.media{flex-direction:row;gap:10px;justify-content:flex-start;padding:8px}
@@ -1306,6 +1314,8 @@ let FW = ""; // the remote's firmware (os), e.g. "2.14.0"
 /** firmware at least a.b.c */
 const fwAtLeast = (want) => { const a = String(FW).split(/[.-]/).map(Number), b = want.split(".").map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i]; } return true; };
 const CAN_BG = () => fwAtLeast("2.14.0"), CAN_WEB = () => fwAtLeast("2.14.0"), CAN_SLIDER = () => fwAtLeast("2.14.0");
+const CAN_215 = () => fwAtLeast("2.15.0"); // toggle and colour wheel widgets
+const NEEDS_215 = ["toggle", "color_wheel"];
 // the slider widget's features (firmware 2.14+): type → [feature, label, the feature the entity must have, attribute, range for the drawing]
 const SLIDER_FEATURES = {
   media_player: [["volume", "Volume", "volume", "volume", 100]],
@@ -1317,6 +1327,27 @@ const SLIDER_FEATURES = {
 /** the slider features this device can use (an entity with none of them can't be a slider's target) */
 const sliderFeats = (d) => (SLIDER_FEATURES[d?.type] || []).filter(([, , need]) => !need || (d.features || []).includes(need));
 const canSlide = (d) => sliderFeats(d).length > 0;
+/** Toggle-capable features (UC ui-widgets.md): [feature, label, has(features)]; switch and light on/off always work. */
+const TOGGLE_FEATURES = {
+  switch: [["on_off", "On / off", () => true]],
+  light: [["on_off", "On / off", () => true]],
+  media_player: [["on_off", "On / off", (f) => f.includes("on_off")], ["mute", "Mute", (f) => f.includes("mute_toggle") || (f.includes("mute") && f.includes("unmute"))], ["shuffle", "Shuffle", (f) => f.includes("shuffle")]],
+  climate: [["on_off", "On / off", (f) => f.includes("on_off")]],
+  remote: [["on_off", "On / off", (f) => f.includes("on_off")]],
+};
+const toggleFeats = (d) => (d ? (TOGGLE_FEATURES[d.type] || []).filter(([, , ok]) => ok(d.features || [])) : []);
+const canToggle = (d) => toggleFeats(d).length > 0;
+const offerCanToggle = (e) => (TOGGLE_FEATURES[e.type] || []).some(([, , ok]) => !e.features || ok(e.features));
+const canWheel = (d) => d?.type === "light" && (d.features || []).includes("color");
+const offerCanWheel = (e) => e.type === "light" && (!e.features || e.features.includes("color"));
+/** Whether a toggle widget shows on, from the device's current values. */
+function toggleOn(it) {
+  const d = DEV[it.entity], c = d?.cur || {}, f = it.raw?.toggle?.feature || toggleFeats(d)[0]?.[0];
+  if (f === "mute") return c.muted === true;
+  if (f === "shuffle") return c.shuffle === true;
+  const st = String(c.state || d?.state || "").toUpperCase();
+  return d?.type === "media_player" ? ["ON", "PLAYING", "PAUSED", "BUFFERING", "STANDBY"].includes(st) : d?.type === "climate" ? !!st && !["OFF", "UNKNOWN", "UNAVAILABLE"].includes(st) : st === "ON";
+}
 /** the value a slider or number widget shows, as 0..1 for the drawing, and as text */
 function widgetLevel(it) {
   const d = DEV[it.entity], o = it.raw?.[it.type] || {};
@@ -1339,7 +1370,7 @@ const HGROUPS = {}; // device group id -> name (the remote's entity groups)
 
 function itemIn(it) {
   return { id: nid("i"), type: it.type, icon: it.icon || null, text: it.text || "", cmd: it.command ? keyOf(it.command) : null,
-    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || it.webview?.webview_id || it.slider?.entity_id || it.number?.number_id || null,
+    entity: it.media_player_id || it.select?.select_id || it.sensor?.sensor_id || it.webview?.webview_id || it.slider?.entity_id || it.number?.number_id || it.toggle?.entity_id || it.color_wheel?.entity_id || null,
     loc: { x: it.location?.x || 0, y: it.location?.y || 0 }, size: { w: it.size?.width || 1, h: it.size?.height || 1 }, raw: it };
 }
 function itemOut(x) {
@@ -1357,6 +1388,8 @@ function itemOut(x) {
   if (x.type === "webview") o.webview = { ...(o.webview || {}), webview_id: x.entity }; else delete o.webview;
   if (x.type === "slider") o.slider = { ...(o.slider || {}), entity_id: x.entity }; else delete o.slider;
   if (x.type === "number") o.number = { ...(o.number || {}), number_id: x.entity }; else delete o.number;
+  if (x.type === "toggle") o.toggle = { ...(o.toggle || {}), entity_id: x.entity }; else delete o.toggle;
+  if (x.type === "color_wheel") { o.color_wheel = { ...(o.color_wheel || {}), entity_id: x.entity }; delete o.icon; } else delete o.color_wheel;
   return o;
 }
 function stepIn(s) {
@@ -1555,8 +1588,8 @@ function fits(pg, loc, size, ignoreId) {
   return null;
 }
 function itemAt(pg, x, y) { return pg.items.find((it) => x >= it.loc.x && x < it.loc.x + it.size.w && y >= it.loc.y && y < it.loc.y + it.size.h); }
-const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4], slider: [2, 1], number: [4, 1] }; // (a slider is at least 2 × 1: drop it small, then make it bigger)
-const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view", slider: "Slider", number: "Number" };
+const DEFAULT_SIZE = { icon: [1, 1], text: [1, 1], sensor: [1, 1], select: [1, 1], media_player: [4, 2], numpad: [1, 1], webview: [4, 4], slider: [2, 1], number: [4, 1], toggle: [1, 1], color_wheel: [2, 2] }; // (a slider is at least 2 × 1: drop it small, then make it bigger)
+const TYPE_NAME = { icon: "Icon button", text: "Text button", sensor: "Sensor", select: "Select", media_player: "Media widget", numpad: "Number pad", webview: "Web view", slider: "Slider", number: "Number", toggle: "Toggle", color_wheel: "Colour wheel" };
 
 // ---------------------------------------------------------------------------------------------
 // Drag and drop
@@ -1646,6 +1679,17 @@ function dropOnGrid(t) {
       if (!it.entity) dropMsg("There's no number on your remote yet: pick one under Not added yet in Device.");
       it.raw = { number: { display_mode: "auto" } };
     }
+    if (DRAG.type === "toggle") {
+      it.entity = act().devices.find((d) => canToggle(DEV[d])) || DEVICES.find((d) => canToggle(d))?.id || null;
+      it.raw = { toggle: it.entity ? { feature: toggleFeats(DEV[it.entity])[0][0] } : {} };
+      if (!it.entity) dropMsg("Nothing on your remote can be switched yet: pick one under Not added yet in Switches.");
+    }
+    if (DRAG.type === "color_wheel") {
+      if (t.size.w < 2 || t.size.h < 2) { dropMsg("A colour wheel needs at least 2 × 2 squares: drop it where 2 × 2 is free.", "err"); return; }
+      it.entity = act().devices.find((d) => canWheel(DEV[d])) || DEVICES.find((d) => canWheel(d))?.id || null;
+      it.raw = { color_wheel: {} };
+      if (!it.entity) dropMsg("There's no colour light on your remote yet: pick one under Not added yet in Light.");
+    }
     if (DRAG.type === "slider" && t.size.w * t.size.h < 2) { dropMsg("A slider needs 2 squares side by side (or one above the other): drop it where 2 × 1 is free.", "err"); return; }
     if (DRAG.type === "webview") {
       if (t.size.w < 3 || t.size.h < 3) { dropMsg("A web view needs at least 3 × 3 squares: make room, or drop it where 3 × 3 is free.", "err"); return; }
@@ -1733,9 +1777,17 @@ function renderGrid() {
         else node.append(el("span", { class: "lbl" }, label), el("span", { class: "track" }, fill)); } }
     else if (it.type === "number") { const lv = widgetLevel(it), o = it.raw?.number || {};
       node.append(el("span", { class: "lbl" }, it.text || (o.show_name ? devName(it.entity) : devName(it.entity))), o.display_mode === "slider" ? el("span", { class: "track" }, el("i", { style: `width:${lv.f * 100}%` })) : el("span", { class: "step" }, el("b", {}, "−"), el("span", {}, lv.txt), el("b", {}, "+"))); }
+    else if (it.type === "toggle") { const o = it.raw?.toggle || {}, on = toggleOn(it), lab = o.show_name ? devName(it.entity) : it.text || "", top = it.size.w === 1 || o.label_position === "top";
+      node.classList.toggle("top", top);
+      node.append(lab ? el("span", { class: "lbl" }, lab) : "", el("span", { class: "sw" + (on ? " on" : ""), title: on ? "on now" : "off now" }, el("i"))); }
+    else if (it.type === "color_wheel") { const o = it.raw?.color_wheel || {}, d = DEV[it.entity], lab = o.show_name ? devName(it.entity) : it.text || "";
+      const h = Number(d?.cur?.hue), sa = Number(d?.cur?.saturation), mark = isFinite(h) && isFinite(sa) ? el("b", { class: "mk", style: `left:${50 + 50 * (sa / 255) * Math.cos((h - 90) * Math.PI / 180)}%;top:${50 + 50 * (sa / 255) * Math.sin((h - 90) * Math.PI / 180)}%` }) : "";
+      const wheel = el("span", { class: "wheel" }, mark);
+      node.classList.toggle("bottom", o.label_position === "bottom");
+      node.append(lab ? el("span", { class: "lbl" }, lab) : "", wheel); }
     else if (it.type === "webview") node.append(el("span", { class: "wv" }, el("span", { style: "font-size:22px" }, "🌐"), el("b", {}, devName(it.entity)), el("span", { class: "lbl" }, it.raw?.webview?.interactive === false ? "tap opens it full screen" : "web page")));
     else if (!TYPE_NAME[it.type]) node.append(el("span", { class: "lbl" }, it.type));
-    if (["sensor", "select", "media_player", "webview", "slider", "number"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
+    if (["sensor", "select", "media_player", "webview", "slider", "number", "toggle", "color_wheel"].includes(it.type) && goneDevice(it.entity)) { node.classList.add("stale"); node.title = `Its device (${it.entity || "none"}) isn't on the remote any more: pick another one, or it's left out when this page is saved.`; }
     g.append(node);
   }
   $("#scr-act").textContent = act().name + (act().editable ? "" : " 🔒");
@@ -2628,7 +2680,7 @@ function renderInspector() {
     el("div", {}, el("h3", {}, TYPE_NAME[it.type]), el("span", { class: "hint" }, `${pos(it.loc)} · ${it.size.w} × ${it.size.h}`)))];
   const row = el("div", { class: "row" });
   if (it.type === "icon") row.append(f("Picture", el("span", { class: "hint", style: "padding:7px 0" }, (picOf(it.icon)?.short || "?") + " — drop another picture on the button to change it")));
-  if (["text", "sensor", "select", "slider", "number"].includes(it.type)) row.append(f(it.type === "text" ? "Text" : "Label (optional)", el("input", { type: "text", maxlength: "50", value: it.text || "", on: { input: (e) => { it.text = e.target.value; renderGrid(); dirty(); } } })));
+  if (["text", "sensor", "select", "slider", "number", "toggle", "color_wheel"].includes(it.type)) row.append(f(it.type === "text" ? "Text" : "Label (optional)", el("input", { type: "text", maxlength: "50", value: it.text || "", on: { input: (e) => { it.text = e.target.value; renderGrid(); dirty(); } } })));
   if (["icon", "text"].includes(it.type)) row.append(el("div", { class: "fdiv", style: "flex:1 1 100%" }, el("span", { class: "flab" }, "What it does"), cmdPicker("item-" + it.id, cmdOptions(), it.cmd, (v) => { it.cmd = v || null; log(`Command of the ${TYPE_NAME[it.type].toLowerCase()} at ${pos(it.loc)} set`); renderAll(); needsSetup(v); })));
   const ent = { sensor: "sensor", select: "select", media_player: "media_player", webview: "webview", number: "number" }[it.type];
   if (it.type === "slider") {
@@ -2646,6 +2698,27 @@ function renderInspector() {
       el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: o.show_value !== false, on: { change: (e) => ch("show_value", e.target.checked ? "" : false) } }), " Show the value"),
       el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: !!o.show_name, on: { change: (e) => ch("show_name", e.target.checked || "") } }), " Show the device's name as the label"));
     if (DEV[it.entity] && DEV[it.entity].type !== "number" && !act().devices.includes(it.entity)) row.append(el("p", { class: "hint", style: "flex:1 1 100%" }, "A slider's device has to be in the activity: it's added when you save."));
+  }
+  if (it.type === "toggle") {
+    const raw = it.raw = it.raw || {}; const o = raw.toggle = raw.toggle || {};
+    const ch = (k, v) => { if (v === "" || v === undefined || v === null) delete o[k]; else o[k] = v; renderGrid(); dirty(); };
+    const [tSel, ...tNotes] = widgetDevSel(it, canToggle, offerCanToggle, "Switches", (v) => { it.entity = v; const fs = toggleFeats(DEV[v]); if (!fs.some((x) => x[0] === o.feature)) o.feature = fs[0]?.[0]; log(`Toggle now switches ${devName(v)}`); renderAll(); dirty(); });
+    const fs = toggleFeats(DEV[it.entity]);
+    row.append(f("Switches", tSel), ...tNotes,
+      fs.length > 1 ? f("What", sel(fs.map(([k, l]) => [k, l]), o.feature || fs[0][0], (v) => { o.feature = v; renderAll(); dirty(); }, "What")) : "",
+      f("Label", sel([["left", "Left of the switch"], ["top", "Above the switch"]], o.label_position || "left", (v) => ch("label_position", v === "left" ? "" : v), "Label position")),
+      el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: !!o.show_name, on: { change: (e) => ch("show_name", e.target.checked || "") } }), " Show the device's name as the label"),
+      el("p", { class: "hint", style: "flex:1 1 100%" }, "A tap switches it; the switch follows the device. On a 1-wide toggle the label is always above. The device has to be in the activity: it's added when you save. Needs remote firmware 2.15 or newer."));
+  }
+  if (it.type === "color_wheel") {
+    const raw = it.raw = it.raw || {}; const o = raw.color_wheel = raw.color_wheel || {};
+    const ch = (k, v) => { if (v === "" || v === undefined || v === null) delete o[k]; else o[k] = v; renderGrid(); dirty(); };
+    const [wSel, ...wNotes] = widgetDevSel(it, canWheel, offerCanWheel, "Light", (v) => { it.entity = v; log(`Colour wheel now sets ${devName(v)}`); renderAll(); dirty(); });
+    row.append(f("Light", wSel), ...wNotes,
+      f("Label", sel([["top", "Above the wheel"], ["bottom", "Below the wheel"]], o.label_position || "top", (v) => ch("label_position", v === "top" ? "" : v), "Label position")),
+      f("Sends", sel([["on_release", "When I let go"], ["live", "While I drag"]], o.update_mode || "on_release", (v) => ch("update_mode", v === "on_release" ? "" : v), "Sends")),
+      el("label", { class: "cbx" }, el("input", { type: "checkbox", checked: !!o.show_name, on: { change: (e) => ch("show_name", e.target.checked || "") } }), " Show the light's name as the label"),
+      el("p", { class: "hint", style: "flex:1 1 100%" }, "Sets the light's colour (a light that's off is turned on); brightness stays. Use a slider for brightness or white temperature, a toggle for on / off. At least 2 × 2. Needs remote firmware 2.15 or newer."));
   }
   if (it.type === "number") {
     const raw = it.raw = it.raw || {}; const o = raw.number = raw.number || {};
@@ -2665,7 +2738,7 @@ function renderInspector() {
   const wIn = el("input", { type: "number", min: it.type === "webview" ? "3" : "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });
   const hIn = el("input", { type: "number", min: "1", max: String(pg.grid.h), value: it.size.h, "aria-label": "Height" });
   const smsg = el("span", { class: "status" });
-  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = it.type === "webview" && (ns.w < 3 || ns.h < 3) ? "a web view is at least 3 × 3" : it.type === "slider" && ns.w * ns.h < 2 ? "a slider is at least 2 × 1 (or 1 × 2)" : fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
+  const apply = () => { const ns = { w: Number(wIn.value) || 1, h: Number(hIn.value) || 1 }; const why = it.type === "webview" && (ns.w < 3 || ns.h < 3) ? "a web view is at least 3 × 3" : it.type === "slider" && ns.w * ns.h < 2 ? "a slider is at least 2 × 1 (or 1 × 2)" : it.type === "color_wheel" && (ns.w < 2 || ns.h < 2) ? "a colour wheel is at least 2 × 2" : fits(pg, it.loc, ns, it.id); if (why) { smsg.className = "status err"; smsg.textContent = `Can't: ${why}.`; wIn.value = it.size.w; hIn.value = it.size.h; return; } it.size = ns; log(`${TYPE_NAME[it.type]} at ${pos(it.loc)} resized to ${ns.w} × ${ns.h}`); renderAll(); };
   wIn.addEventListener("change", apply); hIn.addEventListener("change", apply);
   size.append(f("Width", wIn), f("Height", hIn), smsg);
   kids.push(size);
@@ -2680,9 +2753,13 @@ function removeItem(id) { const pg = page(), it = pg.items.find((x) => x.id === 
 // Palette and pictures
 // ---------------------------------------------------------------------------------------------
 function renderPalette() {
-  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123", webview: "🌐", slider: "━●─", number: "− 5 +" };
-  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).filter((t) => (t !== "webview" || CAN_WEB()) && (!["slider", "number"].includes(t) || CAN_SLIDER())).map((t) => el("div", { class: "pal", draggable: "true", title: `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
-    on: { dragstart: (e) => startDrag(e, { kind: "new", type: t }), dragend: endDrag } }, el("span", { class: "ic" }, icons[t]), TYPE_NAME[t], el("span", { class: "hint", style: "font-size:11px" }, DEFAULT_SIZE[t].join(" × ")))));
+  const icons = { icon: "IMG", text: "Aa", sensor: "71°", select: "▾", media_player: "▶ ♪", numpad: "123", webview: "🌐", slider: "━●─", number: "− 5 +", toggle: "◯━●", color_wheel: "🎨" };
+  // toggle and colour wheel need firmware 2.15: on older firmware they're shown greyed out with the reason
+  $("#palette").replaceChildren(...Object.keys(TYPE_NAME).filter((t) => (t !== "webview" || CAN_WEB()) && (!["slider", "number"].includes(t) || CAN_SLIDER()) && (!NEEDS_215.includes(t) || CAN_SLIDER())).map((t) => {
+    const off = NEEDS_215.includes(t) && !CAN_215();
+    return el("div", { class: "pal" + (off ? " off" : ""), draggable: off ? "false" : "true", "aria-disabled": off ? "true" : null, title: off ? `${TYPE_NAME[t]}: needs remote firmware 2.15 or newer (this remote has ${FW})` : `${TYPE_NAME[t]} · ${DEFAULT_SIZE[t].join(" × ")}`,
+      on: off ? {} : { dragstart: (e) => startDrag(e, { kind: "new", type: t }), dragend: endDrag } }, el("span", { class: "ic" }, icons[t]), TYPE_NAME[t], el("span", { class: "hint", style: "font-size:11px" }, off ? "firmware 2.15+" : DEFAULT_SIZE[t].join(" × ")));
+  }));
 }
 function usedPics() {
   const s = new Set(USED_ELSEWHERE);
@@ -3286,7 +3363,7 @@ function mergeItems(base, mine, theirs, notes, pageName) {
 }
 /** Widgets (sensor, select, media widget) whose device isn't on the remote any more: the remote refuses a page
  *  that has one ("Invalid sensor configuration"), so they're left out, with a note. */
-const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id, webview: (o) => o.webview?.webview_id, slider: (o) => o.slider?.entity_id, number: (o) => o.number?.number_id };
+const WIDGET_ENTITY = { sensor: (o) => o.sensor?.sensor_id, select: (o) => o.select?.select_id, media_player: (o) => o.media_player_id, webview: (o) => o.webview?.webview_id, slider: (o) => o.slider?.entity_id, number: (o) => o.number?.number_id, toggle: (o) => o.toggle?.entity_id, color_wheel: (o) => o.color_wheel?.entity_id };
 const goneDevice = (id) => !id || !DEV[id] || DEV[id].type === "?";
 function dropStale(items, notes, pageName) {
   return items.filter((o) => {
