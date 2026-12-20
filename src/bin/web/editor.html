@@ -485,6 +485,16 @@ details.more summary{cursor:pointer;font-weight:600}
 .tl{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--soft2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;white-space:pre-wrap;overflow:auto;color:var(--ink)}
 .tl .ts{color:var(--acc);font-weight:700}
 .tl .kp{color:var(--mute)}
+#wz{width:min(540px,94vw)}.wzdots{display:flex;gap:6px;margin:2px 0 8px}.wzdots i{display:block;height:4px;flex:1;border-radius:2px;background:#2b3140}.wzdots i.on{background:#3b82f6}.wzdots i.past{background:#3b5b8f}
+.wzh{margin:0 0 4px;font-size:17px}.wzbody{max-height:60vh;overflow:auto;padding-right:2px}.wzbody .wzq{margin:0 0 8px;color:var(--muted,#9ca3af);font-size:13px}
+.wzo{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px;cursor:pointer}
+.wzo.sel{border-color:#3b82f6;background:rgba(59,130,246,.12)}.wzo input{width:17px;height:17px}
+.wzm{padding:0 0 8px 34px;display:grid;gap:6px}.wzl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}.wzk{min-width:78px;color:var(--muted,#9ca3af)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}.seg button{border:0;padding:3px 10px;cursor:pointer;font-size:12px;background:transparent}.seg button.on{background:#3b82f6;color:#fff}
+.wzsub{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted,#9ca3af);margin:10px 0 6px}
+.wzc{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:6px 10px;margin-bottom:6px;font-size:13px}
+.wzadd{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px dashed var(--line);border-radius:9px;padding:8px}.wzadd select{max-width:220px}
+.wzsum{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}.wzsum b{display:inline-block;min-width:54px}.wzsum .chg{color:#d97706}
 .wzrows{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
 .wzrow{display:grid;grid-template-columns:minmax(150px,1.2fr) 190px 2.6fr;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
 .wzrow.off{opacity:.6}.wzrow.flash{border-color:#f59e0b;box-shadow:0 0 0 2px rgba(245,158,11,.3)}.wzname{display:flex;align-items:center;gap:4px;min-width:0}.wzname b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1939,14 +1949,14 @@ function renderSeq() {
   const used = new Set([...q.on, ...q.off].map((x) => x.d).filter(Boolean));
   const notIn = wizardDevices(a).filter((d) => !used.has(d));
   $("#seq-wiz").replaceChildren(el("div", { class: "row", style: "gap:10px;align-items:center;flex-wrap:wrap" },
-    el("button", { class: "btn primary", type: "button", id: "seq-wizard", disabled: !a.editable, on: { click: openSeqWizard } }, "✨ Set up start & off sequences…"),
+    el("button", { class: "btn primary", type: "button", id: "seq-wizard", disabled: !a.editable, on: { click: openSeqWizard } }, "✨ Activity setup…"),
     el("span", { class: "hint" }, notIn.length ? `${notIn.length} device${notIn.length === 1 ? "" : "s"} used by ${a.name} ${notIn.length === 1 ? "isn't" : "aren't"} in the sequences yet: ${notIn.map((d) => DEV[d]?.name || d).join(", ")}. The wizard puts every device in the right order (and can be run again after you add devices).` : `Puts every device ${a.name} uses in the right power-up and power-down order, with the waits. Run it again after you add devices.`)));
   $("#seq-devs").replaceChildren(el("h2", {}, "Devices in this activity"),
     el("p", { class: "hint", style: "margin:4px 0 8px" }, "Devices a step uses are added to the activity automatically when you save."),
     el("div", { class: "memb" }, ...[...new Set([...a.devices, ...used])].map((d) => used.has(d) || !DEV[d]?.cmds ? el("span", { class: "chip2" + (used.has(d) ? " on" : ""), title: used.has(d) ? "used in a sequence" : "in the activity" }, DEV[d]?.name || d) : el("button", { type: "button", class: "chip2", title: "Not in the sequences yet: the wizard puts it in", on: { click: openSeqWizard } }, (DEV[d]?.name || d) + " · not in the sequences"))),
     el("div", { class: "row", style: "margin-top:10px;gap:6px" },
       sel([["", "+ Add a device…"], ...DEVICES.filter((d) => d.cmds?.length && kindOfDev(d) === "dev" && !a.devices.includes(d.id) && !inSeq(a, d.id)).map((d) => [d.id, d.name])], "", (v) => { if (v) { a.devices.push(v); log(`${DEV[v].name} added to ${a.name}`); renderAll(); } }, "Add a device")),
-    el("p", { class: "hint", style: "margin:6px 0 0" }, "Grey devices aren't in the sequences yet: run ✨ Set up start & off sequences… to put them in."),
+    el("p", { class: "hint", style: "margin:6px 0 0" }, "Grey devices aren't in the sequences yet: run ✨ Activity setup… to put them in."),
     el("button", { class: "btn small", type: "button", style: "margin-top:8px", on: { click: () => setSub("ents") } }, "Sensors, lights and other entities →"));
   renderSeqSettings();
 }
@@ -2120,7 +2130,7 @@ const KIND = {}; // device -> kind, remembered once chosen (asked once per devic
 const SKIP = {}; // activity -> devices added "without steps" (don't ask again)
 function guessKind(id) {
   const d = DEV[id] || {}, n = (d.name || "").toLowerCase();
-  if (/roku|apple ?tv|shield|android ?tv|fire ?tv|google ?tv|chromecast|xbox|playstation|nintendo|blu.?ray|cable|tivo|player/.test(n)) return "source";
+  if (/roku|apple ?tv|shield|android ?tv|fire ?tv|google ?tv|chromecast|xbox|playstation|\bps[345]\b|nintendo|\bwii|switch 2|blu.?ray|cable|tivo|player/.test(n)) return "source";
   if (/projector|epson|\btv\b|qn90|display|monitor/.test(n) || id === "tv") return "display";
   if (/marantz|denon|yamaha|onkyo|receiver|avr|pre.?pro|soundbar/.test(n)) return "avr";
   if (/\bamp\b|amplifier|subwoofer|\bsub\b/.test(n)) return "amp";
@@ -2149,74 +2159,219 @@ const haCmds = (d) => (DEV[d]?.cmds || []).slice();
 function inSeq(a, d) { const q = SEQ[a.id]; return !!q && [...q.on, ...q.off].some((x) => x.d === d); }
 function needsSetup() {} // (the wizard no longer pops up when a device is put on a button: it's run from Start/Stop)
 /**
- * Start & off sequence wizard (Start/Stop › ✨ Set up sequences…): every device the activity uses, each with its kind and
- * a few answers; it writes both sequences in the right order with the recommended waits. Run it again after adding
- * devices: it starts from what the sequences do now (inputs, apps, off steps, kinds), and steps that aren't a
- * device's own (macros, devices left out) are kept at the end.
+ * Activity setup (pop-up): getting everything turned on and set up to use an activity, nothing else.
+ * 1 Watch or listen with (what plays) · 2 Display video using (+ input) · 3 Play audio using (+ input, amps / subs)
+ * · 4 extra commands at start / end · 5 activity group, then Apply (the only thing that changes the remote).
+ * Opens by itself after an activity is created, and from Start/Stop. For a set-up activity it starts from what its
+ * sequences do now. One physical device can be several entities: a "Control by" choice only appears for separate
+ * physical connections (network / IR / hub); entities of one connection (media player + remote entity) are one,
+ * the one with the most commands and values is used.
  */
-let WZ = null; // { act, step, rows: [{ d, use, kind, input, app, start, end, on, off, wait, projector }] }
-const WAITS = {}; // device -> its wait after turning on, as last chosen
-function wizardDevices(a) {
-  const q = SEQ[a.id] || { on: [], off: [] };
-  const ids = new Set([...neededDevices(a), ...[...q.on, ...q.off].map((x) => x.d).filter(Boolean)]);
-  const inSeqs = new Set([...q.on, ...q.off].map((x) => x.d));
-  return [...ids].filter((d) => DEV[d]?.cmds?.length && kindOfDev(DEV[d]) === "dev" && (SEQ_TYPES.includes(DEV[d].type) || inSeqs.has(d)));
-}
-/** Device types a start / off sequence powers or sets up (not sensors, lists, web views, buttons). */
+let WZ = null;
 const SEQ_TYPES = ["media_player", "remote", "switch", "light", "climate", "cover"];
-function rowFor(a, d) {
-  const q = SEQ[a.id] || { on: [], off: [] }, k = kindOf(d), inp = inputsOf(d);
-  const ons = q.on.filter((x) => x.d === d), offs = q.off.filter((x) => x.d === d), known = ons.length + offs.length > 0;
-  const ch = new Set(inputChoices(d).map(([l]) => l));
-  const src = ons.find((x) => x.t === "cmd" && (x.label?.startsWith("select source · ") || ch.has(x.label)))?.label || "";
-  const firstCmd = (l) => l.find((x) => x.t === "cmd")?.label || "";
-  return { d, use: known || k !== "ha", kind: k, input: known ? src : "", app: known ? src : "", start: firstCmd(ons), end: firstCmd(offs),
-    on: known ? ons.some((x) => x.t === "on") : true, off: known ? offs.some((x) => x.t === "off") : true,
-    wait: WAITS[d] ?? WAIT_ON[k] ?? 0, projector: /projector|epson|beamer/i.test(DEV[d]?.name || ""), isNew: !known };
+function wizardDevices(a) { // (Start/Stop's note: devices the activity uses that no sequence powers)
+  const q = SEQ[a.id] || { on: [], off: [] }, inSeqs = new Set([...q.on, ...q.off].map((x) => x.d));
+  return [...new Set([...neededDevices(a), ...inSeqs])].filter((d) => DEV[d]?.cmds?.length && kindOfDev(DEV[d]) === "dev" && (SEQ_TYPES.includes(DEV[d].type) || inSeqs.has(d)));
 }
-function openSeqWizard() {
-  const a = act();
-  if (!a.editable) { msg(lockText(a), "err"); return; }
-  WZ = { act: a, step: 1, rows: wizardDevices(a).map((d) => rowFor(a, d)) };
-  sortRows(WZ);
-  $("#wz-bg").classList.remove("hidden");
-  renderSetup();
-  $("#wz select, #wz input")?.focus();
+const CONN_NAME = { net: "Network", ir: "IR", hub: "Harmony hub", ha: "Home Assistant", bt: "Bluetooth" };
+function connOf(D) {
+  const i = D.integration || "";
+  if (D.type === "remote" && /^uc\.main\./.test(D.id)) return "ir"; // the remote's own IR codesets
+  if (/^self_control/.test(i) && /\.ir_/.test(D.id)) return "ir"; // Remote Self-Control's IR devices
+  if (/^harmony/.test(i)) return "hub";
+  if (/^uc_bt/.test(i)) return "bt";
+  if (/^hass/.test(i)) return "ha";
+  return "net";
 }
-const openSetup = () => openSeqWizard();
-/** Rows in power-up order: by kind, then name (a device added or changed in kind moves to its place). */
-function sortRows(W) { W.rows.sort((x, y) => ON_RANK[x.kind] - ON_RANK[y.kind] || (DEV[x.d]?.name || "").localeCompare(DEV[y.d]?.name || "")); }
+const canPower = (D) => !!D && (D.cmds || []).some((c) => /^(on|off|toggle)$/.test(c) || /^power[ _-]?(on|off|toggle)$/i.test(c));
+const richness = (D) => (D.cmds || []).length + Object.keys(D.cur || {}).length * 3 + (D.type === "media_player" ? 5 : 0);
+const GENERIC = new Set(["remote", "ir", "the", "media", "player", "apps", "app", "android", "tv", "av", "receiver", "most", "models", "model", "blue", "tooth", "bluetooth", "livingroom", "living", "room", "bedroom", "ultra", "network", "receivers", "device"]);
+const words = (n) => String(n || "").toLowerCase().replace(/\([^)]*\)/g, " ").split(/[^a-z0-9]+/).filter((t) => t && !["remote", "ir", "media", "player"].includes(t));
+const toks = (n) => { const w = words(n), t = w.filter((x) => !GENERIC.has(x)); return t.length ? t : w; }; // only generic words ("Living Room TV"): use them
+const tokEq = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+/** Physical devices: power-capable entities grouped by name across integrations. */
+function physDevices() {
+  // (playback-only players of media servers aren't devices to power: Plex / Emby / Jellyfin clients, weather…)
+  const ents = DEVICES.filter((D) => !D.missing && SEQ_TYPES.includes(D.type) && canPower(D) && !(/^self_control/.test(D.integration) && !/\.ir_/.test(D.id)) && !/emby|jellyfin|plex|kodi|weather/i.test(D.integration));
+  const groups = [];
+  const tail = (id) => (id.match(/([0-9a-f]{8,}|[A-Z0-9]{10,}|uuid:[0-9a-f-]+)/i) || [])[1];
+  for (const D of ents.sort((a, b) => toks(b.name).length - toks(a.name).length)) {
+    const t = toks(D.name), tl = tail(D.id);
+    let g = groups.find((g) => g.ents.some((E) => tl && tail(E.id) === tl && E.integration === D.integration));
+    if (!g && t.length) {
+      // same name words, but never two entities of one integration that are different devices (two Rokus)
+      const fits = groups.filter((g) => t.every((x) => [...g.toks, ...g.words].some((y) => tokEq(x, y))) && !g.ents.some((E) => E.integration === D.integration && tail(E.id) !== tl));
+      if (fits.length === 1 || (fits.length > 1 && t.length > 1)) g = fits[0];
+    }
+    if (g) g.ents.push(D); else groups.push({ id: D.id, name: D.name.replace(/\s*(remote|-ir|ir)$/i, ""), toks: t, words: words(D.name), ents: [D] });
+  }
+  for (const g of groups) {
+    const by = {};
+    for (const D of g.ents) (by[connOf(D)] = by[connOf(D)] || []).push(D);
+    g.conns = Object.entries(by).map(([c, es]) => ({ c, ent: es.sort((a, b) => richness(b) - richness(a))[0] }));
+    g.conns.sort((a, b) => ["net", "ir", "hub", "ha", "bt"].indexOf(a.c) - ["net", "ir", "hub", "ha", "bt"].indexOf(b.c));
+    g.main = g.conns[0].ent;
+    g.kind = kindOf(g.main.id);
+    const media = g.ents.find((E) => E.type === "media_player"); if (media) g.name = media.name;
+  }
+  return groups;
+}
+const PLAYER_KINDS = ["source", "display", "avr", "other"];
+function wzOpen(a, isNew) {
+  if (!a?.editable) { msg(lockText(a), "err"); return; }
+  const devs = physDevices(), byEnt = (id) => devs.find((g) => g.ents.some((E) => E.id === id));
+  const q = SEQ[a.id] || { on: [], off: [] };
+  const W = { act: a, isNew: !!isNew, p: 0, devs, conn: {}, player: "", app: "", video: "", videoIn: "", audio: "", audioIn: "", amps: [], extras: [], group: GRP.find((g) => g.members.includes(a.id))?.id || "", newGroup: "" };
+  // start from what the sequences do now
+  const powered = [];
+  for (const x of q.on) { const g = x.d && byEnt(x.d); if (g && x.t === "on" && !powered.includes(g)) { powered.push(g); W.conn[g.id] = connOf(DEV[x.d]); } }
+  const inputOn = (g) => { const c = q.on.find((x) => x.t === "cmd" && g.ents.some((E) => E.id === x.d) && (x.label.startsWith("select source · ") || INPUT_CMD.test(x.label))); return c ? c.label : ""; };
+  const pick = (k) => powered.find((g) => g.kind === k);
+  const disp = pick("display"), avr = pick("avr"), src = powered.find((g) => g.kind === "source" || g.kind === "other");
+  if (disp) { W.video = disp.id; W.videoIn = inputOn(disp); }
+  if (avr) { W.audio = avr.id; W.audioIn = inputOn(avr); } else if (disp) W.audio = disp.id;
+  if (src) { W.player = src.id; W.app = inputOn(src); } else if (q.on.length && avr && !disp) { W.player = avr.id; W.app = W.audioIn; } else if (disp && q.on.length) { W.player = disp.id; W.app = ""; }
+  if (q.on.length && !disp) W.video = W.video || (powered.length ? "none" : "");
+  W.amps = powered.filter((g) => g.kind === "amp").map((g) => g.id);
+  // everything else in the sequences stays: shown as extra commands
+  const roleEnts = new Set([W.player, W.video, W.audio, ...W.amps].map((id) => devs.find((g) => g.id === id)).filter(Boolean).flatMap((g) => g.ents.map((E) => E.id)));
+  for (const [when, l] of [["start", q.on], ["end", q.off]]) for (const x of l) {
+    if (x.t === "wait") continue;
+    if (x.d && roleEnts.has(x.d) && (x.t === "on" || x.t === "off" || x.label === W.app || x.label === W.videoIn || x.label === W.audioIn)) continue;
+    W.extras.push({ ...x, when });
+  }
+  WZ = W; $("#wz-bg").classList.remove("hidden"); renderSetup();
+}
+const openSeqWizard = () => wzOpen(act(), false);
+const openSetup = openSeqWizard;
 function closeSetup() { WZ = null; $("#wz-bg").classList.add("hidden"); }
-/** One device's steps, from its answers. */
-function rowSteps(r) {
-  const d = r.d, on = [], off = [];
-  if (r.kind === "ha") { if (r.start) on.push({ t: "cmd", d, label: r.start }); if (r.end) off.push({ t: "cmd", d, label: r.end }); return { on, off }; }
-  if (r.kind !== "other" || r.on) on.push({ t: "on", d });
-  if ((r.kind === "display" || r.kind === "avr") && r.input) on.push({ t: "cmd", d, label: r.input });
-  if (r.kind === "source" && r.app) on.push({ t: "cmd", d, label: r.app });
-  if (r.off) off.push({ t: "off", d });
+const wzDev = (id) => WZ.devs.find((g) => g.id === id);
+const wzEnt = (g) => (g.conns.find((c) => c.c === WZ.conn[g.id]) || g.conns[0]).ent; // the entity that sends power
+/** Inputs / apps of a device: from the chosen connection, else from any connection that has them. */
+function wzInputs(g) {
+  const pref = wzEnt(g), order = [pref, ...g.conns.map((c) => c.ent).filter((E) => E !== pref)];
+  for (const E of order) { const l = inputChoices(E.id); if (l.length) return { ent: E, list: l }; }
+  return { ent: pref, list: [] };
+}
+function wzSteps(W) {
+  const on = [], off = [], P = wzDev(W.player), V = W.video && W.video !== "none" ? wzDev(W.video) : null, A = wzDev(W.audio), amps = W.amps.map(wzDev).filter(Boolean);
+  const sel = (g, label) => { if (!g || !label) return null; const { ent } = wzInputs(g); return { t: "cmd", d: (inputChoices(ent.id).some(([l]) => l === label) ? ent : wzEnt(g)).id, label }; };
+  const chain = []; // [device, its own input / app]
+  if (V) chain.push([V, P && P.id === V.id ? W.app : W.videoIn, WAIT_ON.display]);
+  if (P && P.id !== V?.id && P.id !== A?.id) chain.push([P, W.app, WAIT_ON.source]);
+  if (A && A.id !== V?.id) chain.push([A, P && P.id === A.id ? W.app : W.audioIn, WAIT_ON.avr]);
+  chain.forEach(([g, label, wait], i) => { on.push({ t: "on", d: wzEnt(g).id }); const s = sel(g, label); if (s) on.push(s); if (i < chain.length - 1 || amps.length) on.push({ t: "wait", ms: wait * 1000 }); });
+  for (const g of amps) on.push({ t: "on", d: wzEnt(g).id });
+  for (const x of W.extras) if (x.when === "start") on.push(strip(x));
+  for (const x of W.extras) if (x.when === "end") off.push(strip(x));
+  const offs = [...amps.map((g) => [g, 1]), ...(A && A.id !== V?.id ? [[A, 1]] : []), ...(V ? [[V, 0]] : []), ...(P && P.id !== V?.id && P.id !== A?.id ? [[P, 0]] : [])];
+  offs.forEach(([g, w], i) => { off.push({ t: "off", d: wzEnt(g).id }); if (w && i < offs.length - 1) off.push({ t: "wait", ms: w * 1000 }); });
   return { on, off };
 }
-/** Both sequences, rebuilt: groups by kind in power-up / power-down order, a wait after a group when more follow. */
-function plannedSeq(W) {
-  const rows = W.rows.filter((r) => r.use), q = SEQ[W.act.id] || { on: [], off: [] }, mine = new Set(rows.map((r) => r.d));
-  const build = (which, order, waitOf, whyOf) => {
-    const groups = order.map((k) => [k, rows.filter((r) => r.kind === k).flatMap((r) => rowSteps(r)[which]), rows.filter((r) => r.kind === k)]).filter(([, st]) => st.length);
-    const out = [];
-    groups.forEach(([k, st, rs], i) => {
-      out.push(...st);
-      const w = waitOf(k, rs);
-      if (w && i < groups.length - 1) out.push({ t: "wait", ms: Math.round(w * 1000), why: whyOf[k] || "" });
-    });
-    // steps that aren't one of these devices' own (macros, waits around them, devices left out): kept, at the end
-    const kept = q[which].filter((x) => x.t === "macro" || (x.d && !mine.has(x.d) && x.t !== "wait")).map((x) => ({ ...x, _keep: true }));
-    return [...out, ...kept];
+const strip = ({ when, ...x }) => x;
+function renderSetup() {
+  const W = WZ; if (!W) return;
+  const a = W.act, PAGES = ["Watch or listen with", "Display video using", "Play audio using", "Anything else to turn on or set?", "Activity group"];
+  const opt = (name, value, cur, title, sub, on) => el("label", { class: "wzo" + (cur === value ? " sel" : "") }, el("input", { type: name === "amp" ? "checkbox" : "radio", name: "wz-" + name, value, checked: name === "amp" ? on : cur === value, on: { change: (e) => { if (name === "amp") { W.amps = e.target.checked ? [...W.amps, value] : W.amps.filter((x) => x !== value); } else setter[name](value); renderSetup(); } } }),
+    el("span", {}, el("b", {}, title), el("br"), el("span", { class: "hint" }, sub)));
+  const setter = { p: (v) => { W.player = v; W.app = ""; W.videoIn = ""; W.audioIn = ""; }, v: (v) => { W.video = v; W.videoIn = ""; }, a: (v) => { W.audio = v; W.audioIn = ""; }, g: (v) => { W.group = v; } };
+  const connRow = (g) => {
+    if (g.conns.length < 2) return el("div", { class: "wzl" }, el("span", { class: "hint" }, `${CONN_NAME[g.conns[0].c]} · ${g.conns[0].ent.name}`));
+    const cur = W.conn[g.id] || g.conns[0].c;
+    return el("div", { class: "wzl" }, el("span", { class: "wzk" }, "Control by"), el("span", { class: "seg" }, ...g.conns.map((c) => el("button", { type: "button", class: cur === c.c ? "on" : "", title: c.ent.name, "aria-pressed": String(cur === c.c), on: { click: () => { W.conn[g.id] = c.c; renderSetup(); } } }, CONN_NAME[c.c]))), el("span", { class: "hint" }, (g.conns.find((c) => c.c === cur) || g.conns[0]).ent.name));
   };
-  return {
-    on: build("on", ["display", "source", "avr", "amp", "ha", "other"], (k, rs) => (WAIT_ON[k] !== undefined ? Math.max(...rs.map((r) => Number(r.wait) || 0)) : 0), WHY_ON),
-    off: build("off", ["amp", "avr", "display", "source", "ha", "other"], (k, rs) => (k === "display" && !rs.some((r) => r.projector) ? 0 : WAIT_OFF[k] || 0), WHY_OFF),
+  // where a player is plugged in: the input other activities use with it
+  const guessIn = (target) => { if (!W.player || !target) return ""; const P = wzDev(W.player), T = wzDev(target); for (const s of Object.values(SEQ)) { if (!s.on.some((x) => x.t === "on" && P.ents.some((E) => E.id === x.d))) continue; const c = s.on.find((x) => x.t === "cmd" && T.ents.some((E) => E.id === x.d) && (x.label.startsWith("select source · ") || INPUT_CMD.test(x.label))); if (c) return c.label; } return ""; };
+  const inRow = (g, key, label, first) => {
+    const { list } = wzInputs(g); const guess = key === "app" ? "" : guessIn(g.id);
+    if (!W[key] && guess && !W["_" + key]) { W[key] = guess; W["_" + key] = true; }
+    const l = [...list]; if (W[key] && !l.some(([v]) => v === W[key])) l.unshift([W[key], W[key].replace(/^select source · /, "")]);
+    if (!l.length) return el("div", { class: "wzl" }, el("span", { class: "wzk" }, label), el("span", { class: "hint" }, "no inputs it can set (turn it on and reload, or add a command on the next pages)"));
+    return el("div", { class: "wzl" }, el("span", { class: "wzk" }, label), sel([["", first], ...l.map(([v, t]) => [v, t + (v === guess ? `  (where ${wzDev(W.player).name} is plugged in)` : "")])], W[key], (v) => { W[key] = v; }, `${label} of ${g.name}`));
   };
+  const kindSub = (g) => ({ source: "player", display: "TV · its own apps", avr: "receiver · its own sources", other: "" }[g.kind] ?? "") ;
+  let body = [];
+  if (W.p === 0) {
+    body.push(el("p", { class: "wzq" }, `What plays the movie, show, game or music in ${a.name}?`));
+    for (const g of W.devs.filter((g) => PLAYER_KINDS.includes(g.kind) && (g.kind !== "other" || g.ents.some((E) => E.type === "media_player")))) {
+      body.push(opt("p", g.id, W.player, g.name, [kindSub(g), g.conns.map((c) => CONN_NAME[c.c]).join(" · ")].filter(Boolean).join(" · ")));
+      if (W.player === g.id) body.push(el("div", { class: "wzm" }, inRow(g, "app", g.kind === "avr" ? "Source" : "Open", "nothing, just turn on"), connRow(g)));
+    }
+  }
+  if (W.p === 1) {
+    body.push(el("p", { class: "wzq" }, `Where do you watch ${wzDev(W.player)?.name || "it"}?`));
+    for (const g of W.devs.filter((g) => g.kind === "display")) {
+      body.push(opt("v", g.id, W.video, g.name, "TV / projector"));
+      if (W.video === g.id) body.push(el("div", { class: "wzm" }, W.player === g.id ? el("div", { class: "hint" }, "Shows its own apps: no input to change.") : inRow(g, "videoIn", "Input", "leave it as it is"), connRow(g)));
+    }
+    body.push(opt("v", "none", W.video, "No video", "music or radio only"));
+  }
+  if (W.p === 2) {
+    body.push(el("p", { class: "wzq" }, "What plays the sound?"));
+    for (const g of W.devs.filter((g) => g.kind === "avr" || g.kind === "display")) {
+      const spk = g.kind === "display";
+      body.push(opt("a", g.id, W.audio, spk ? `${g.name} speakers` : g.name, spk ? "the TV's own speakers" : "AV receiver"));
+      if (W.audio === g.id && !spk) body.push(el("div", { class: "wzm" }, W.player === g.id ? el("div", { class: "hint" }, "Plays its own sources: no input to change.") : inRow(g, "audioIn", "Input", "leave it as it is"), connRow(g)));
+    }
+    const amps = W.devs.filter((g) => g.kind === "amp");
+    if (amps.length) { body.push(el("div", { class: "wzsub" }, "Also turn on")); for (const g of amps) body.push(opt("amp", g.id, null, g.name, `amp / subwoofer · ${CONN_NAME[g.conns[0].c]}`, W.amps.includes(g.id))); }
+  }
+  if (W.p === 3) {
+    body.push(el("p", { class: "wzq" }, `Optional: anything else to do when ${a.name} starts or ends, e.g. TV back lighting, a picture or sound mode, a macro.`));
+    W.extras.forEach((x, i) => body.push(el("div", { class: "wzc" }, el("span", {}, x.t === "macro" ? `Run macro ${MAC.find((m) => m.id === x.m)?.name || x.m}` : `${x.t === "on" ? "Turn on" : x.t === "off" ? "Turn off" : x.label} `, x.d ? el("span", { class: "hint" }, "· " + (DEV[x.d]?.name || x.d)) : ""),
+      sel([["start", "at start"], ["end", "at end"]], x.when, (v) => { x.when = v; }, "When"), el("button", { class: "btn small", type: "button", "aria-label": "Remove", on: { click: () => { W.extras.splice(i, 1); renderSetup(); } } }, "✕"))));
+    if (!W.extras.length) body.push(el("p", { class: "hint" }, "Nothing added."));
+    const devs = DEVICES.filter((D) => D.cmds?.length && !D.missing && D.type !== "activity").sort((x, y) => x.name.localeCompare(y.name));
+    let d = W._xd && DEV[W._xd] ? W._xd : devs[0]?.id;
+    const cmdSel = () => sel((MAC.length && d === "__macro" ? MAC.map((m) => [m.id, m.name]) : DEV[d]?.cmds || []).map((c) => (Array.isArray(c) ? c : [c, c])), "", () => {}, "Command");
+    let cs = cmdSel();
+    const ds = sel([...devs.map((D) => [D.id, D.name]), ...(MAC.length ? [["__macro", "Macros"]] : [])], d, (v) => { d = W._xd = v; const n = cmdSel(); cs.replaceWith(n); cs = n; }, "Device for the command");
+    body.push(el("div", { class: "wzadd" }, ds, cs, el("button", { class: "btn small", type: "button", on: { click: () => { const v = cs.value; if (!v) return; W.extras.push(d === "__macro" ? { t: "macro", m: v, when: "start" } : v === "on" || v === "off" ? { t: v, d, when: v === "on" ? "start" : "end" } : { t: "cmd", d, label: v, when: "start" }); renderSetup(); } } }, "＋ Add")));
+  }
+  if (W.p === 4) {
+    const P = wzDev(W.player), V = wzDev(W.video), A = wzDev(W.audio);
+    const st = wzSteps(W), q = SEQ[a.id] || { on: [], off: [] }, same = JSON.stringify(st) === JSON.stringify({ on: q.on, off: q.off });
+    body.push(el("div", { class: "wzsum" },
+      el("div", {}, el("b", {}, "Watch "), P ? `${P.name}${W.app ? " · " + W.app.replace(/^select source · /, "") : ""}` : "—"),
+      el("div", {}, el("b", {}, "Video "), W.video === "none" ? "none" : V ? `${V.name}${W.videoIn && W.player !== V.id ? " · " + W.videoIn.replace(/^select source · /, "") : ""}` : "—"),
+      el("div", {}, el("b", {}, "Audio "), A ? (A.kind === "display" ? `${A.name} speakers` : `${A.name}${W.audioIn && W.player !== A.id ? " · " + W.audioIn.replace(/^select source · /, "") : ""}`) : "—", ...W.amps.map((x) => " + " + wzDev(x).name)),
+      W.extras.length ? el("div", {}, el("b", {}, "Extras "), W.extras.map((x) => (x.t === "macro" ? MAC.find((m) => m.id === x.m)?.name || "macro" : `${DEV[x.d]?.name || x.d} ${x.t === "on" ? "on" : x.t === "off" ? "off" : x.label}`) + (x.when === "end" ? " (end)" : "")).join(", ")) : "",
+      W.isNew ? "" : el("div", { class: same ? "hint" : "chg", style: "margin-top:4px" }, same ? "Start and off steps: same as now." : "Changes the start and off steps.")));
+    body.push(el("p", { class: "wzq" }, `Activities in the same group hand over to each other: shared devices stay on when you switch, the rest are turned off. Add ${a.name} to:`));
+    for (const g of GRP) {
+      const others = g.members.filter((m) => m !== a.id).map((m) => S.activities.find((x) => x.id === m)?.name || m);
+      body.push(opt("g", g.id, W.group, g.name, others.length ? others.join(", ") : "no other activities yet"));
+    }
+    body.push(opt("g", "__new", W.group, "＋ Create a new group", `starts with ${a.name} only`));
+    if (W.group === "__new") { const gi = el("input", { type: "text", maxlength: "40", value: W.newGroup, placeholder: "Group name", "aria-label": "New group name", style: "flex:1", on: { input: (e) => { W.newGroup = e.target.value; $("#wz-next").disabled = !e.target.value.trim(); } } }); body.push(el("div", { class: "wzm" }, el("div", { class: "wzl" }, el("span", { class: "wzk" }, "Name"), gi))); setTimeout(() => gi.focus(), 0); }
+    body.push(opt("g", "", W.group, "No group", "switching turns this activity fully off first"));
+  }
+  const can = [!!W.player, !!W.video, !!W.audio, true, W.group !== "__new" || !!W.newGroup.trim()][W.p];
+  const foot = el("div", { class: "row", style: "gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:10px;margin-top:6px" },
+    el("button", { class: "btn", type: "button", disabled: W.p === 0, on: { click: () => { W.p--; renderSetup(); } } }, "Back"),
+    W.p === 3 ? el("button", { class: "btn ghost", type: "button", on: { click: () => { W.p++; renderSetup(); } } }, "Skip") : "",
+    el("span", { style: "flex:1" }), el("span", { class: "hint" }, W.p === 4 ? "Nothing changes until Apply" : `${W.p + 1} of 5`),
+    el("button", { class: "btn primary", type: "button", id: "wz-next", disabled: !can, on: { click: () => { if (W.p === 4) applySetup(); else { W.p++; renderSetup(); } } } }, W.p === 4 ? "Apply" : "Next"));
+  $("#wz").replaceChildren(el("div", { class: "ic" }, el("h2", { id: "wz-title" }, `Set up ${a.name}`), el("button", { class: "btn small", type: "button", "aria-label": "Close without changes", on: { click: closeSetup } }, "✕")),
+    el("div", { class: "wzdots" }, ...PAGES.map((_, i) => el("i", { class: i === W.p ? "on" : i < W.p ? "past" : "" }))),
+    el("h3", { class: "wzh" }, PAGES[W.p]), el("div", { class: "wzbody" }, ...body), foot);
 }
+async function applySetup() {
+  const W = WZ, a = W.act, st = wzSteps(W);
+  SEQ[a.id] = { ...(SEQ[a.id] || {}), on: st.on, off: st.off };
+  for (const x of [...st.on, ...st.off]) for (const d of stepDevs([x])) if (!a.devices.includes(d) && DEV[d]) a.devices.push(d);
+  SEQ[a.id].devices = a.devices;
+  // activity group: in one group at most
+  const want = W.group === "__new" ? nid("new_g") : W.group;
+  if (W.group === "__new") GRP.push({ id: want, name: W.newGroup.trim(), members: [], off: "always", delay: "previous_cmd_skipped" });
+  for (const g of GRP) { const has = g.members.includes(a.id); if (g.id === want && !has) g.members.push(a.id); if (g.id !== want && has) g.members = g.members.filter((m) => m !== a.id); }
+  for (const g of W.devs) if (W.conn[g.id]) KIND[wzEnt(g).id] = g.kind;
+  closeSetup();
+  log(`${a.name}: set up with the activity setup (${st.on.length} start steps, ${st.off.length} off steps)`);
+  renderAll();
+  await saveAll(false);
+}
+
 function timeline(steps, title, end) {
   const pre = el("div", { class: "tl" });
   let t = 0, lastStamp = null;
@@ -2231,74 +2386,6 @@ function timeline(steps, title, end) {
   }
   pre.append(el("div", { class: "tli" }, el("span", { class: "ts" }, stamp()), ` STATUS       : ${end}`));
   return [el("h3", {}, title), pre];
-}
-function renderSetup() {
-  const W = WZ; if (!W) return;
-  const a = W.act;
-  const stepper = el("ol", { class: "wzsteps" }, ...["Devices", "Check & apply"].map((t, i) => el("li", { class: i + 1 === W.step ? "on" : i + 1 < W.step ? "done" : "" }, t)));
-  const btn = (t, f, cls = "btn") => el("button", { class: cls, type: "button", on: { click: f } }, t);
-  let body;
-  if (W.step === 1) {
-    const opt = (r) => {
-      const ch = (k) => (e) => { r[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; };
-      // inputs: the device's source list, app links and input commands (IR); one it can't list can be typed
-      const pick = (k, first, label) => {
-        const list = inputChoices(r.d), D = DEV[r.d];
-        if (r[k] && !list.some(([l]) => l === r[k])) list.unshift([r[k], r[k].replace(/^select source · /, "")]);
-        const canType = D.custom?.some((c) => /select_source/.test(c.cmd_id));
-        if (r.typing) {
-          const t = el("input", { type: "text", maxlength: "255", placeholder: "the input's name, e.g. HDMI 2", "aria-label": `Type the input of ${D.name}`, style: "width:170px" });
-          const ok = () => { const v = t.value.trim(); if (v) { const c = D.custom.find((c) => /select_source/.test(c.cmd_id)); const key = customCmd(D, c, v); if (key) r[k] = key.slice(r.d.length + 3); } r.typing = false; renderSetup(); };
-          t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } if (e.key === "Escape") { r.typing = false; renderSetup(); } });
-          setTimeout(() => t.focus(), 0);
-          return el("span", {}, t, " ", el("button", { class: "btn small", type: "button", on: { click: ok } }, "OK"));
-        }
-        if (!list.length && !canType) return el("span", { class: "hint", title: "It has no source list or input commands. Turn it on and reload, or set its input with a step on Start/Stop." }, "no inputs it can set");
-        return sel([["", first], ...list, ...(canType ? [["__type", "✎ Type an input…"]] : [])], r[k], (v) => { if (v === "__type") { r.typing = true; renderSetup(); } else r[k] = v; }, label);
-      };
-      const secs = () => el("span", { class: "hint" }, "wait ", el("input", { type: "number", min: "0", step: "0.5", value: r.wait, style: "width:60px", "aria-label": `Wait after ${DEV[r.d].name} turns on`, on: { change: (e) => { r.wait = Number(e.target.value) || 0; } } }), " s");
-      const offBox = (t = "off at the end") => el("label", { class: "ck" }, el("input", { type: "checkbox", checked: r.off, "aria-label": `Turn ${DEV[r.d].name} off at the end`, on: { change: ch("off") } }), " " + t);
-      if (r.kind === "display") return [sel([["tv", "TV"], ["proj", "Projector"]], r.projector ? "proj" : "tv", (v) => { r.projector = v === "proj"; }, "TV or projector"), pick("input", "input: leave it", `Input of ${DEV[r.d].name}`), secs(), offBox()];
-      if (r.kind === "avr") return [pick("input", "input: leave it", `Input of ${DEV[r.d].name}`), secs(), offBox()];
-      if (r.kind === "source") return [pick("app", "no app, just on", `App of ${DEV[r.d].name}`), secs(), offBox()];
-      if (r.kind === "amp") return [el("span", { class: "hint" }, "on last, off first"), offBox()];
-      if (r.kind === "ha") { const c = haCmds(r.d).map((x) => [x, x]); return [sel([["", "at start: nothing"], ...c], r.start, (v) => { r.start = v; }, `At start: ${DEV[r.d].name}`), sel([["", "at end: nothing"], ...c], r.end, (v) => { r.end = v; }, `At end: ${DEV[r.d].name}`)]; }
-      return [el("label", { class: "ck" }, el("input", { type: "checkbox", checked: r.on, on: { change: ch("on") } }), " on at the start"), offBox()];
-    };
-    const rowEl = (r) => el("div", { class: "wzrow" + (r.use ? "" : " off") + (W.flash === r.d ? " flash" : ""), "data-d": r.d },
-      el("label", { class: "ck wzname" }, el("input", { type: "checkbox", checked: r.use, "aria-label": `Use ${DEV[r.d].name}`, on: { change: (e) => { r.use = e.target.checked; renderSetup(); } } }), " ", el("b", {}, DEV[r.d].name), r.isNew ? el("span", { class: "wznew" }, "new") : ""),
-      sel(KINDS.map(([k, n]) => [k, n]), r.kind, (v) => { r.kind = v; if (WAIT_ON[v] !== undefined && !WAITS[r.d]) r.wait = WAIT_ON[v]; sortRows(W); renderSetup(); }, `Kind of ${DEV[r.d].name}`),
-      el("div", { class: "wzopts" }, ...(r.use ? opt(r) : [el("span", { class: "hint" }, "left out of the sequences")])));
-    const more = DEVICES.filter((d) => d.cmds?.length && kindOfDev(d) === "dev" && SEQ_TYPES.includes(d.type) && !W.rows.some((r) => r.d === d.id)).sort((x, y) => x.name.localeCompare(y.name));
-    const adder = more.length ? el("div", { class: "row", style: "gap:8px;align-items:center" },
-      sel([["", "＋ Add a device…"], ...more.map((d) => [d.id, `${d.name} (${KIND_NAME[kindOf(d.id)]})`])], "", (v) => {
-        if (!v) return; const r = rowFor(a, v); r.use = true; r.isNew = true; W.rows.push(r); sortRows(W); W.flash = v; renderSetup();
-        setTimeout(() => document.querySelector(`#wz .wzrow[data-d="${CSS.escape(v)}"]`)?.scrollIntoView({ block: "nearest" }), 0);
-      }, "Add a device to the sequences"),
-      el("span", { class: "hint" }, "It goes to its place in the order (by its kind); change the kind to move it.")) : "";
-    body = W.rows.length || more.length
-      ? [el("p", { style: "margin:0" }, `The devices ${a.name} uses, in the order they turn on. Check each one's kind and answers; the next step shows both sequences before anything changes.`),
-         el("div", { class: "wzrows" }, ...W.rows.map(rowEl)), adder,
-         el("p", { class: "hint", style: "margin:0" }, "Power-up order: display → sources → receiver → amps / subwoofers → lights and the rest, with a wait after each group. Off: the reverse, amps first.")]
-      : [el("p", {}, `${a.name} doesn't use any devices yet: put some on its buttons or pages (or add them under Entities), then run this again.`)];
-  } else {
-    const p = plannedSeq(W), kept = [...p.on, ...p.off].filter((x) => x._keep).length;
-    const mark = (l) => l.map((x) => (x._keep ? { ...x, _new: true } : x));
-    body = [el("p", { style: "margin:0" }, `This replaces ${a.name}'s start and off sequences.` + (kept ? ` Highlighted: ${kept} step${kept === 1 ? "" : "s"} that aren't a device's own (macros, devices left out), kept at the end.` : "")),
-      el("div", { class: "wzgrid" }, el("div", {}, ...timeline(mark(p.on), "Start sequence", "SYSTEM READY")), el("div", {}, ...timeline(mark(p.off), "Off sequence", "SYSTEM SHUTDOWN COMPLETE"))),
-      el("p", { class: "hint", style: "margin:0" }, "You can fine-tune the steps afterwards here, or run the wizard again after adding devices. Nothing goes to the remote until you save.")];
-  }
-  const foot = el("div", { class: "row", style: "justify-content:space-between;gap:8px" }, btn("Cancel", closeSetup),
-    el("div", { class: "row", style: "gap:8px" }, W.step > 1 ? btn("Back", () => { W.step--; renderSetup(); }) : "",
-      W.step < 2 ? (W.rows.some((r) => r.use) ? btn("Next", () => { W.step++; renderSetup(); }, "btn primary") : "") : btn("Apply to start & off sequences", applySetup, "btn primary")));
-  $("#wz").replaceChildren(el("div", { class: "ic" }, el("h2", { id: "wz-title" }, `Start & off sequences of ${a.name}`), btn("✕", closeSetup, "btn small")), stepper, ...body, foot);
-}
-function applySetup() {
-  const W = WZ, a = W.act, p = plannedSeq(W), strip = (l) => l.map(({ why, _new, _keep, ...x }) => x);
-  for (const r of W.rows) { KIND[r.d] = r.kind; if (WAIT_ON[r.kind] !== undefined) WAITS[r.d] = Number(r.wait) || 0; if (r.use && !a.devices.includes(r.d)) a.devices.push(r.d); }
-  SEQ[a.id] = { ...(SEQ[a.id] || {}), on: strip(p.on), off: strip(p.off), devices: a.devices };
-  log(`Start & off sequences of ${a.name} set up by the wizard (${p.on.length} start steps, ${p.off.length} off steps)`);
-  closeSetup(); renderAll();
 }
 $("#wz-bg").addEventListener("click", (e) => { if (e.target.id === "wz-bg") closeSetup(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && WZ) closeSetup(); });
@@ -2438,7 +2525,8 @@ function newActForm() {
       const r = await api("POST", "/activities", { name: { en: name }, options: { entity_ids: [] } });
       actId = r?.entity_id || actId; pageId = null;
       await loadAll(); restoreNewActButton(); renderAll();
-      msg(`New activity "${name}" made. Add a page, buttons and its start sequence, then save.`, "ok");
+      msg(`New activity "${name}" made.`, "ok");
+      if (act()?.id === r?.entity_id) wzOpen(act(), true); // the activity setup opens by itself
     });
   };
   box.replaceChildren(inp, el("button", { class: "btn primary", type: "button", on: { click: go } }, "Create"), el("button", { class: "btn", type: "button", on: { click: restoreNewActButton } }, "Cancel"));
