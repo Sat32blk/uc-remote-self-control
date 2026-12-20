@@ -494,6 +494,7 @@ details.more summary{cursor:pointer;font-weight:600}
 .wzsub{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted,#9ca3af);margin:10px 0 6px}
 .wzc{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:6px 10px;margin-bottom:6px;font-size:13px}
 .wzadd{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border:1px dashed var(--line);border-radius:9px;padding:8px}.wzadd select{max-width:220px}
+.wztime{margin-top:4px}.wztime summary{cursor:pointer;color:#3b82f6}.wztime code{white-space:pre}
 .wzsum{border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}.wzsum b{display:inline-block;min-width:54px}.wzsum .chg{color:#d97706}
 .wzrows{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
 .wzrow{display:grid;grid-template-columns:minmax(150px,1.2fr) 190px 2.6fr;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
@@ -2253,20 +2254,49 @@ function wzInputs(g) {
   for (const E of order) { const l = inputChoices(E.id); if (l.length) return { ent: E, list: l }; }
   return { ent: pref, list: [] };
 }
-function wzSteps(W) {
+/**
+ * Timing: fast, but safe. Everything is powered on first, one after another (all devices boot at the same time),
+ * then each input / app is sent once its device is ready. How long a device needs depends on what it is and on
+ * what sends the command (seconds after its power-on; conservative):
+ *   display  IR 6 · network 8 · hub 7 · projector 20   (a TV ignores IR / its network API while it boots)
+ *   receiver IR 4 · network 3 · hub 5
+ *   player   IR 6 · network 4 · hub 6                 (an app opens once it's awake)
+ * Back-to-back IR / hub commands get 0.5 s between them (the blaster finishes one code before the next).
+ * Off: amps first, 1 s, then the rest (0.5 s between IR / hub commands).
+ */
+const READY = { display: { ir: 6, net: 8, hub: 7, ha: 8, bt: 8 }, avr: { ir: 4, net: 3, hub: 5, ha: 3, bt: 4 }, source: { ir: 6, net: 4, hub: 6, ha: 4, bt: 4 }, other: { ir: 4, net: 3, hub: 5, ha: 3, bt: 3 } };
+const PROJECTOR = /projector|epson|benq|optoma|jvc|vpl|viewsonic|beamer/i;
+const isIRish = (d) => DEV[d] && ["ir", "hub"].includes(connOf(DEV[d]));
+function wzSteps(W, withTimes) {
   const on = [], off = [], P = wzDev(W.player), V = W.video && W.video !== "none" ? wzDev(W.video) : null, A = wzDev(W.audio), amps = W.amps.map(wzDev).filter(Boolean);
   const sel = (g, label) => { if (!g || !label) return null; const { ent } = wzInputs(g); return { t: "cmd", d: (inputChoices(ent.id).some(([l]) => l === label) ? ent : wzEnt(g)).id, label }; };
-  const chain = []; // [device, its own input / app]
-  if (V) chain.push([V, P && P.id === V.id ? W.app : W.videoIn, WAIT_ON.display]);
-  if (P && P.id !== V?.id && P.id !== A?.id) chain.push([P, W.app, WAIT_ON.source]);
-  if (A && A.id !== V?.id) chain.push([A, P && P.id === A.id ? W.app : W.audioIn, WAIT_ON.avr]);
-  chain.forEach(([g, label, wait], i) => { on.push({ t: "on", d: wzEnt(g).id }); const s = sel(g, label); if (s) on.push(s); if (i < chain.length - 1 || amps.length) on.push({ t: "wait", ms: wait * 1000 }); });
-  for (const g of amps) on.push({ t: "on", d: wzEnt(g).id });
-  for (const x of W.extras) if (x.when === "start") on.push(strip(x));
-  for (const x of W.extras) if (x.when === "end") off.push(strip(x));
-  const offs = [...amps.map((g) => [g, 1]), ...(A && A.id !== V?.id ? [[A, 1]] : []), ...(V ? [[V, 0]] : []), ...(P && P.id !== V?.id && P.id !== A?.id ? [[P, 0]] : [])];
-  offs.forEach(([g, w], i) => { off.push({ t: "off", d: wzEnt(g).id }); if (w && i < offs.length - 1) off.push({ t: "wait", ms: w * 1000 }); });
-  return { on, off };
+  // what powers on, in order, and what each one is sent afterwards
+  const chain = [];
+  if (V) chain.push([V, "display", P && P.id === V.id ? W.app : W.videoIn]);
+  if (P && P.id !== V?.id && P.id !== A?.id) chain.push([P, P.kind === "source" ? "source" : "other", W.app]);
+  if (A && A.id !== V?.id) chain.push([A, "avr", P && P.id === A.id ? W.app : W.audioIn]);
+  for (const g of amps) chain.push([g, "amp", ""]);
+  let t = 0; const times = [];
+  const push = (x) => { const prev = on[on.length - 1]; if (prev && prev.t !== "wait" && isIRish(prev.d) && x.d && isIRish(x.d)) { on.push({ t: "wait", ms: 500 }); t += 0.5; } on.push(x); times.push([t, x]); };
+  const later = [];
+  for (const [g, role, label] of chain) {
+    const pw = wzEnt(g); push({ t: "on", d: pw.id });
+    const s = sel(g, label); if (!s) continue;
+    const tab = READY[role] || READY.other, proj = role === "display" && PROJECTOR.test(g.name);
+    const need = proj ? 20 : Math.max(tab[connOf(pw)] ?? 4, tab[connOf(DEV[s.d])] ?? 4);
+    later.push({ at: t + need, x: s });
+  }
+  later.sort((x, y) => x.at - y.at);
+  for (const { at, x } of later) { if (at > t + 0.05) { const w = Math.round((at - t) * 10) / 10; on.push({ t: "wait", ms: Math.round(w * 1000) }); t += w; } push(x); }
+  for (const x of W.extras) if (x.when === "start") push(strip(x));
+  // off: extras at the end, then amps, receiver, display, player
+  const offPush = (x) => { const prev = off[off.length - 1]; if (prev && prev.t !== "wait" && isIRish(prev.d) && x.d && isIRish(x.d)) off.push({ t: "wait", ms: 500 }); off.push(x); };
+  for (const x of W.extras) if (x.when === "end") offPush(strip(x));
+  const rest = [...(A && A.id !== V?.id ? [A] : []), ...(V ? [V] : []), ...(P && P.id !== V?.id && P.id !== A?.id ? [P] : [])];
+  for (const g of amps) offPush({ t: "off", d: wzEnt(g).id });
+  if (amps.length && rest.length) off.push({ t: "wait", ms: 1000 });
+  for (const g of rest) offPush({ t: "off", d: wzEnt(g).id });
+  return withTimes ? { on, off, times, total: t } : { on, off };
 }
 const strip = ({ when, ...x }) => x;
 function renderSetup() {
@@ -2336,6 +2366,9 @@ function renderSetup() {
       el("div", {}, el("b", {}, "Video "), W.video === "none" ? "none" : V ? `${V.name}${W.videoIn && W.player !== V.id ? " · " + W.videoIn.replace(/^select source · /, "") : ""}` : "—"),
       el("div", {}, el("b", {}, "Audio "), A ? (A.kind === "display" ? `${A.name} speakers` : `${A.name}${W.audioIn && W.player !== A.id ? " · " + W.audioIn.replace(/^select source · /, "") : ""}`) : "—", ...W.amps.map((x) => " + " + wzDev(x).name)),
       W.extras.length ? el("div", {}, el("b", {}, "Extras "), W.extras.map((x) => (x.t === "macro" ? MAC.find((m) => m.id === x.m)?.name || "macro" : `${DEV[x.d]?.name || x.d} ${x.t === "on" ? "on" : x.t === "off" ? "off" : x.label}`) + (x.when === "end" ? " (end)" : "")).join(", ")) : "",
+      (() => { const tm = wzSteps(W, true); const nm = (x) => x.t === "on" ? `${(DEV[x.d]?.name || x.d)} on` : x.t === "macro" ? "macro" : `${DEV[x.d]?.name || x.d} ${x.t === "off" ? "off" : x.label.replace(/^select source · /, "")}`;
+        return el("details", { class: "wztime" }, el("summary", {}, `Ready in about ${Math.ceil(tm.total)} s`), el("div", { class: "hint" }, ...tm.times.map(([t, x]) => el("div", {}, el("code", {}, (t.toFixed(1) + " s").padStart(6, " ")), " " + nm(x) + (x.d ? ` (${CONN_NAME[connOf(DEV[x.d])] || ""})` : "")))),
+          el("div", { class: "hint", style: "margin-top:4px" }, "Everything powers on first and boots at the same time; inputs and apps follow once each device is ready (longer for IR-only TVs and projectors).")); })(),
       W.isNew ? "" : el("div", { class: same ? "hint" : "chg", style: "margin-top:4px" }, same ? "Start and off steps: same as now." : "Changes the start and off steps.")));
     body.push(el("p", { class: "wzq" }, `Activities in the same group hand over to each other: shared devices stay on when you switch, the rest are turned off. Add ${a.name} to:`));
     for (const g of GRP) {

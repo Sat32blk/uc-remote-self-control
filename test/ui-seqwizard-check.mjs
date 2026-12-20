@@ -82,8 +82,9 @@ await pg.waitForFunction(() => /Saved/.test(document.querySelector("#savestatus"
 const nid = Object.keys(MOCK.S.activities).find((k) => MOCK.S.activities[k].name?.en === "Movie night" || MOCK.S.activities[k].name === "Movie night");
 const nm = MOCK.S.activities[nid];
 const on = seqText(nm.sequences.on), off = seqText(nm.sequences.off);
-ok(JSON.stringify(on) === JSON.stringify(["TV1 on", "TV1 select_source HDMI 2", "wait 1500", "ROKU1 on", "wait 2000", "ir-receiver on", "ir-receiver INPUT_HDMI_1", "wait 3000", "subwoofer on", "lamp on"]), "start: TV + input, Roku, receiver by IR + input code, sub, lamp: " + JSON.stringify(on));
-ok(JSON.stringify(off) === JSON.stringify(["subwoofer off", "wait 1000", "ir-receiver off", "wait 1000", "TV1 off", "ROKU1 off"]), "off: sub, receiver, TV, Roku: " + JSON.stringify(off));
+ok(JSON.stringify(on) === JSON.stringify(["TV1 on", "ROKU1 on", "ir-receiver on", "subwoofer on", "wait 4000", "ir-receiver INPUT_HDMI_1", "wait 4000", "TV1 select_source HDMI 2", "lamp on"]), "start: everything on first, then the IR receiver's input at 4 s and the network TV's at 8 s, then the lamp: " + JSON.stringify(on));
+ok(JSON.stringify(off) === JSON.stringify(["subwoofer off", "wait 1000", "ir-receiver off", "TV1 off", "ROKU1 off"]), "off: sub, 1 s, then receiver, TV, Roku: " + JSON.stringify(off));
+
 const g = Object.values(MOCK.S.groups).find((x) => (x.name?.en || x.name) === "Movie room");
 ok(g && g.activity_ids.includes(nid), "the new group was made with the activity in it");
 ok([MOCK.TV, MOCK.ROKU, MOCK.IR, MOCK.SUB, MOCK.LAMP].every((e) => nm.entity_ids.includes(e)), "the devices are in the activity");
