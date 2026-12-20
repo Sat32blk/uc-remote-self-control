@@ -16,7 +16,7 @@ Everything runs on the remote and is set up in a browser page the integration se
 ## Contents
 
 - [Features](#features)
-  - [Page Editor](#page-editor): [activities and pages](#activities-and-pages) · [start and stop, with a guided setup](#start-and-stop-with-a-guided-setup) · [activity groups](#activity-groups) · [home screen](#home-screen) · [macros](#macros) · [devices, integrations and app links](#devices-integrations-and-app-links) · [themes](#themes) · [safe saving](#safe-saving)
+  - [Page Editor](#page-editor): [activities and pages](#activities-and-pages) · [start and stop, with the activity setup](#start-and-stop-with-the-activity-setup) · [activity groups](#activity-groups) · [home screen](#home-screen) · [macros](#macros) · [devices, integrations and app links](#devices-integrations-and-app-links) · [themes](#themes) · [safe saving](#safe-saving)
   - [Remote pages (web views)](#remote-pages-web-views) · [Smart Controls](#smart-controls) · [State icons](#state-icons) · [Sliders, quick menus and level pictures](#sliders-quick-menus-and-level-pictures) · [Controls](#controls) · [Return ↩ and page jumps](#return--and-page-jumps) · [Smart Launchers](#smart-launchers) · [Smart Layouts (beta)](#smart-layouts-beta) · [IR devices](#ir-devices) · [Triggers](#triggers) · [Displays](#displays) · [Auto Widgets](#auto-widgets) · [Android apps](#android-apps) · [Guided tours](#guided-tours) · [Statistics](#statistics) · [Image Fusionner tiles](#image-fusionner-tiles) · [The remote's own settings](#the-remotes-own-settings) · [Device states](#device-states) · [Backup, restore and Integration Manager](#backup-restore-and-integration-manager)
 - [Install](#install)
 - [The builder](#the-builder) · [Entities](#entities) · [Rules reference](#rules-reference)
@@ -31,8 +31,8 @@ The builder's first tab shows your Remote 3 or Remote Two (picked from the remot
 #### Activities and pages
 
 - **Drag and drop.** The **Pictures** window sits beside the remote, as tall as it, with as many pictures per row as the page has columns; long lists scroll inside it. Pick **Icons on the remote**, **Built-in icons** (the remote's own, drawn as on the remote), **Channel icons**, **Level pictures & state icons** (the ones this integration made) or **Local folder** (pictures on your computer, shrunk and uploaded when you save).
-- **Widgets:** text button, sensor, select, media widget and number pad. With Remote firmware 2.14 or newer also **slider** (volume, brightness, colour temperature, a blind's position, a thermostat or a number: look, sends while dragging or on release, lowest / highest, colour, fill), **number** (as a slider or − value +) and **web view** (a web page on the page, at least 3 × 3, one per activity).
-- **Page backgrounds** (Remote firmware 2.14+): **🖼 Background…** on the page bar puts a picture behind a page's buttons, or behind every page of the activity: one of the remote's pictures or one from your computer (made the screen's size), fill / fit / original size, which part to keep, and how much to darken it.
+- **Widgets:** text button, sensor, select, media widget and number pad. With Remote firmware 2.14 or newer also **slider** (volume, brightness, colour temperature, a blind's position, a thermostat or a number: look, sends while dragging or on release, lowest / highest, colour, fill), **number** (as a slider or − value +) and **web view** (a web page on the page, at least 3 × 3, one per activity). With firmware 2.15 or newer also **toggle** (power, mute or shuffle of a device as a switch) and **colour wheel** (a colour light's hue and saturation, at least 2 × 2), and the media widget can hide its row of control buttons. Every widget can pick a device that isn't on the remote yet; it's added when you pick it. Sliders start at 2 × 1 and can be vertical.
+- **Page backgrounds** (Remote firmware 2.14+): **🖼 Background…** on the page bar puts a picture behind a page's buttons, or behind every page of the activity: one of the remote's pictures, one from your computer (made the screen's size) or one from Image Fusionner's `Output_Images\Backgrounds` (uploaded as it is when it's already 480 × 854), fill / fit / original size, which part to keep, and how much to darken it. Each picture on the remote is marked used or not used (with where), and **Delete pictures…** removes the ones you don't use.
 - **What it does:** click a button and pick a device (the activity's own come first), then its command, or search with a few words (*shield movies*). **Custom value** sends a typed value such as an app link; **Not added yet** adds a device your integrations offer straight from there.
 - **Entities (Activities ▾ → Entities):** what the activity includes, grouped by kind. **＋ Add entity** adds anything on the remote (sensors too, which the web configurator can't add to an activity) or something your integrations offer that is **not added yet** (added to the remote right away). **✕** takes one out; entities in use on a page, key, the touch slider or a step can't be taken out. Entities the remote **no longer has** are shown in red with **Clean up**, which takes them out together with the page items, keys and steps that use them (it lists them and asks first).
 - **Physical keys and the touch slider:** click them on the drawing to set short and long presses. The touch slider can point at any device with a volume, brightness or position: one in the activity, another one on the remote (added to the activity when you save), or one that is **not added yet** (added to the remote when you pick it).
@@ -42,20 +42,27 @@ The builder's first tab shows your Remote 3 or Remote Two (picked from the remot
 
 <img src="docs/images/page-editor-built-in-icons.png" alt="Built-in icons in the Pictures window, next to the remote's screen" width="640">
 
-#### Start and stop, with a guided setup
+#### Start and stop, with the activity setup
 
 The start and off sequences with readiness check and what happens when a command fails, and the devices in the activity.
 
-When you give a button a command of a device that isn't in the sequences yet (or use **+ Add a device…**), a short setup asks what kind of device it is (display, AV receiver, streaming device, amp / subwoofer, Home Assistant, other), then a few questions for that kind (input, app, turn off at the end). Its steps go into the sequences in signal-flow order with recommended waits, and your other steps aren't moved:
+**Activity setup** is a short pop-up that gets everything turned on and set up for an activity. It opens by itself when you create an activity, and any time from **Start/Stop › ✨ Activity setup…**:
 
-- **on:** display → 1.5 s → sources → 2 s → receiver + input → 3 s → amps
-- **off:** amps → 1 s → receiver → 1 s → display → 0.5 s → sources
+1. **Watch or listen with:** what plays (a streamer, a console, the TV's own apps, the receiver's own sources), and an app or source to open.
+2. **Display video using:** the TV and its input (filled in from where the player is plugged in for your other activities), or no video.
+3. **Play audio using:** the receiver and its input, or the TV's speakers; also turn on amps and subwoofers.
+4. **Anything else:** extra commands at the start or end (TV back lighting, a picture or sound mode, a macro).
+5. **Activity group:** your groups with the activities in each, a new group, or none. **Apply** is the only thing that changes the remote.
+
+A device that several integrations control (a TV by network and IR, a receiver by network, a Harmony hub and IR) is one entry. It asks **Control by** only when there are separate connections (network, IR, hub); a media player and remote entity of the same integration count as one, and the one with the most commands is used. For an activity that's set up already it starts from what it does now, and its other steps (macros, lights, extra commands) are kept.
+
+**Fast start:** every device is powered on first, so they all boot at the same time; each input or app follows after the shortest time its device needs, by what it is and how it's controlled (a receiver's input 1 s after it powers on over the network, 2 s by IR; a TV's 3–4 s; a player's app 2–3 s), with 0.3 s between back-to-back IR commands. The last page shows **Ready in about N s** with each step's time.
+
+| Watch or listen with | Play audio using |
+|---|---|
+| <img src="docs/images/page-editor-activity-setup.png" alt="Activity setup, page 1" width="480"> | <img src="docs/images/page-editor-activity-setup-2.png" alt="Activity setup, page 3" width="480"> |
 
 ![Start and off sequences](docs/images/page-editor-start-stop.png)
-
-| What kind of device is it? | Then a few questions for that kind |
-|---|---|
-| <img src="docs/images/page-editor-guided-setup.png" alt="Guided setup, step 1" width="480"> | <img src="docs/images/page-editor-guided-setup-2.png" alt="Guided setup, step 2" width="480"> |
 
 #### Activity groups
 
@@ -65,7 +72,7 @@ What switching between activities of a group turns off, as one plain sentence, w
 
 #### Home screen
 
-Your home pages with their tiles and background pictures (the remote's own, or one from your computer). Drag activities, devices and groups into a page.
+Your home pages with their tiles and background pictures (the remote's own, or one from your computer; with firmware 2.15+ how much to darken it). Drag activities, devices and groups into a page.
 
 ![Home screen](docs/images/page-editor-home-screen.png)
 
@@ -157,6 +164,7 @@ One button (on a page, a physical button or the home screen) that opens the acti
 - **Responsive and steady:** a change happens once the conditions have pointed at the new layout for half a second; while a device a condition reads is unavailable (a network drop-out) nothing changes. Layouts only change while the default activity is the one you're using; the **Now** box says which layout is active, why, how long the last change took, and which activity is holding it back.
 - **When it becomes active / when it stops matching:** go back to the default, or stay in the layout until another one matches. **Back to <activity>** puts the default back by hand (do that before editing the default activity in the web configurator).
 - Only **one-page** activities take part (on several pages any change jumps back to page 1). Up to 8 Smart Layouts with 12 layouts each.
+- **Switches on the remote:** turn on **Switch on the remote** in a layout to get a button entity named after it that jumps straight to that layout (options: back to automatic after its start steps, and turn the default activity on if it's off), and one for the default screen, for when the default activity is a menu.
 - **Advanced:** for activities built to be used as layouts, a button can jump to a layout by setting the Smart Layout's **Memory value** (a Set memory step, or **Change layout**); it stays until the conditions change or it's set again.
 
 ### Triggers
@@ -227,7 +235,7 @@ Which activities you use, for how long and when, screen-on time, and the battery
 
 ### Image Fusionner tiles
 
-For people who make their button pictures with Image Fusionner (a tool that cuts a background into tiles and decorates them from a layout file): set its folder in **⚙ Settings**, and the Pictures window shows its rendered tiles, one folder per layout with its grid. Click or drag a tile onto a button, or on an empty page with the same grid use **＋ Add to page** to put every tile on its own spot. **↻ Reload tiles** after a render picks up new layouts and drops deleted ones. A web page can't read a typed path, so your browser asks once to allow the folder; the tiles stay in that browser.
+For people who make their button pictures with Image Fusionner (a tool that cuts a background into tiles and decorates them from a layout file): set its folder in **⚙ Settings**, and the Pictures window shows its rendered tiles, one folder per layout with its grid. Click or drag a tile onto a button, or on an empty page with the same grid use **＋ Add to page** to put every tile on its own spot (transparent placeholder tiles, `…-transparent.png`, stay empty spots and never go to the remote). The editor's screen uses Image Fusionner's measurements (480 × 854, the grid 105 px from the top, square cells), so backgrounds and buttons line up as on the remote, on any grid such as 2 × 3. **↻ Reload tiles** after a render picks up new layouts and drops deleted ones. A web page can't read a typed path, so your browser asks once to allow the folder; the tiles stay in that browser.
 
 ### The remote's own settings
 
@@ -466,6 +474,7 @@ A **trigger** (Triggers tab, saved in `triggers.json`) uses the same conditions 
 
 ## Changes
 
+- **1.6.4:** **[Activity setup](#start-and-stop-with-the-activity-setup)**: a five-page pop-up that opens when you create an activity (and from Start/Stop) and sets up its start and off steps and its activity group: what plays, the TV and its input, the receiver and its input (or the TV's speakers), amps, extra commands; one entry per device even when several integrations control it, **Control by** network / IR / hub only for separate connections, and a fast start (everything powers on first; inputs follow after the shortest time each device needs). It replaces the setup that popped up when a button got a new device. Inputs are found in more places (the input list a device reports while on, IR input codes like `INPUT_HDMI_1`). **Remote firmware 2.15:** toggle and colour wheel widgets, the media widget's row of control buttons can be hidden, home group backgrounds can be darkened. **Page Editor:** the screen lines up with the remote and Image Fusionner (480 × 854, square cells, pictures fill their cell, small grids like 2 × 3 fill the screen); vertical sliders drawn right, sliders start at 2 × 1; every widget can pick a device that isn't on the remote yet. **Backgrounds:** Image Fusionner's `Output_Images\Backgrounds` offered (uploaded as they are), used / not used marks and **Delete pictures…**; transparent placeholder tiles never go to the remote. **Smart Layouts:** a switch on the remote for each layout and for the default screen. **IR devices:** "in use" now finds commands on keys, pages of every activity, Smart Layouts, sliders, quick menus and Smart Launchers.
 - **1.6.3:** **[IR devices](#ir-devices)**: import Global Caché IR code files as media players of this integration, sent through any IR emitter the remote knows (its own IR, a dock, or an emitter another integration adds, like an iTach IP2IR), with a guessed state (power, input, volume, mute, sound mode, values with a range such as bass and treble) for Triggers, Smart Controls and Smart Layouts; commands grouped with Select all / none, "in use" markers, what each command sets, correct-it, and builder backups include them.
 - **1.6.2:** **[Smart Layouts](#smart-layouts-beta)** (beta, Smart Launchers › Smart Layouts): a default activity takes another one-page activity's screen and buttons in place when your conditions match (*Watch TV - Roku*), with start and stop steps that contain only what differs, half a second to settle, and no change during network drop-outs. **[Android apps](#android-apps)** now report **play state** (playing, paused, buffering, off, screen saver), the title, episode / artist, album, position, volume and mute, checked every second and steady (a change needs two agreeing checks), with a **What the TV reports** button; Triggers hear it directly, also while the remote sleeps. The builder is quicker and calmer with a busy or sleeping remote: device lists are kept 30 s and given longer to load, activities are read 4 at a time, a dropped read is tried again, and "fetch failed" now says the remote is probably asleep.
 - **1.6.1:** Ready for Remote firmware **2.14**. Home group background pictures are now made 480 × 275 (2.14 refuses the old 275 × 480). On 2.14 and newer: **[remote pages](#remote-pages-web-views)**, five web pages for the remote's screen (Remote Self-Control panel, Now playing, Camera, Keyboard, Alerts), and the step **Show on the remote** that pops one up from a Smart Control or a trigger; in the Page Editor **page backgrounds** and the **slider**, **number** and **web view** widgets. Nothing new is offered or sent to older firmware.
