@@ -185,9 +185,10 @@ button.slider::before{content:"";width:82%;height:3px;border-radius:2px;backgrou
 .item .wheel{flex:1;min-height:0;aspect-ratio:1;max-width:100%;border-radius:50%;position:relative;background:radial-gradient(circle,#fff 0,rgba(255,255,255,0) 70%),conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
 .item .wheel .mk{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #000}
 .pal.off{opacity:.45;cursor:not-allowed}
+.item.media .mctl{position:absolute;left:0;right:0;bottom:6px;text-align:center;color:#9ca3af;font-size:13px;letter-spacing:6px;pointer-events:none}
 .item .step{display:flex;align-items:center;justify-content:space-between;font-size:13px}.item .step b{width:24px;height:24px;border-radius:50%;background:#3a3f48;display:grid;place-items:center}
 .item.webview .wv{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:100%;text-align:center;font-size:12px}
-.item.media{flex-direction:row;gap:10px;justify-content:flex-start;padding:8px}
+.item.media{position:relative;flex-direction:row;gap:10px;justify-content:flex-start;padding:8px}
 .item.media .art{width:48px;height:48px;border-radius:8px;background:linear-gradient(135deg,#7c2d12,#1e3a8a);flex:none}
 .item.media .meta{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
 .item.numpad .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;width:100%;height:100%}
@@ -1539,7 +1540,7 @@ async function loadAll() {
     for (const g of hg || []) HGROUPS[g.group_id] = txt(g.name) || "Device group";
     for (const p of (pages || []).sort((a, b) => (a.pos || 0) - (b.pos || 0))) {
       HOMEBASE[p.page_id] = clone(p);
-      S.home.push({ id: p.page_id, name: txt(p.name), bg: p.image || null,
+      S.home.push({ id: p.page_id, name: txt(p.name), bg: p.image || null, ...(Number.isInteger(p.image_dim) ? { dim: p.image_dim } : {}),
         tiles: (p.items || []).slice().sort((a, b) => (a.pos || 0) - (b.pos || 0)).map((t) => (t.group_id ? { kind: "group", ref: t.group_id, name: HGROUPS[t.group_id] || "Device group" } : { kind: DEV[t.entity_id]?.type === "activity" ? "activity" : "device", ref: t.entity_id })) });
     }
   }
@@ -1773,7 +1774,8 @@ function renderGrid() {
     else if (it.type === "text") node.append(it.text || "Text");
     else if (it.type === "sensor") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "val" }, d ? `${d.value} ${d.unit}` : "–")); }
     else if (it.type === "select") { const d = DEV[it.entity]; if (it.text) node.append(el("span", { class: "lbl" }, it.text)); node.append(el("span", { class: "box" }, el("span", {}, d?.name || d?.options?.[0] || "–"), el("span", {}, "▾"))); }
-    else if (it.type === "media_player") node.append(el("span", { class: "art" }), el("span", { class: "meta" }, el("span", { style: "font-weight:600" }, "Now playing"), el("span", { class: "lbl" }, devName(it.entity))));
+    else if (it.type === "media_player") node.append(el("span", { class: "art" }), el("span", { class: "meta" }, el("span", { style: "font-weight:600" }, "Now playing"), el("span", { class: "lbl" }, devName(it.entity))),
+      it.raw?.media_player?.show_controls === false ? "" : el("span", { class: "mctl", "aria-hidden": "true" }, "⤨  ↻  ▦  ⇥"));
     else if (it.type === "numpad") node.append(el("span", { class: "keys" }, ..."123456789·0⌫".split("").map((k) => el("span", {}, k))));
     else if (it.type === "slider") { const lv = widgetLevel(it), o = it.raw?.slider || {}, vert = it.size.h > it.size.w; node.classList.toggle("vert", vert);
       if (o.style === "buttons") node.append(el("span", { class: "lbl" }, it.text || (o.show_name ? devName(it.entity) : "")), el("span", { class: "step" }, el("b", {}, "−"), el("span", {}, lv.txt), el("b", {}, "+")));
@@ -2754,6 +2756,14 @@ function renderInspector() {
       f("Zoom %", el("input", { type: "number", min: "25", max: "400", step: "5", placeholder: "the web view's own", value: raw.webview.zoom || "", "aria-label": "Zoom", on: { change: (e) => { const v = Number(e.target.value); if (v >= 25 && v <= 400) raw.webview.zoom = Math.round(v); else delete raw.webview.zoom; dirty(); } } })));
   }
   if (ent) { const [dSel, ...dNotes] = widgetDevSel(it, (d) => d?.type === ent, (e) => e.type === ent, "Device", (v) => { it.entity = v; log(`${TYPE_NAME[it.type]} now shows ${devName(v)}`); renderAll(); dirty(); }); row.append(f("Device", dSel), ...dNotes); }
+  // firmware 2.15: the media widget can hide its row of shuffle / repeat / browse / source buttons
+  if (it.type === "media_player" && CAN_215()) {
+    const raw = it.raw = it.raw || {};
+    row.append(el("label", { class: "cbx", style: "flex:1 1 100%" }, el("input", { type: "checkbox", checked: raw.media_player?.show_controls !== false, "aria-label": "Show the control buttons",
+      on: { change: (e) => { if (e.target.checked) { if (raw.media_player) { delete raw.media_player.show_controls; if (!Object.keys(raw.media_player).length) delete raw.media_player; } } else raw.media_player = { ...(raw.media_player || {}), show_controls: false }; renderGrid(); dirty(); } } }),
+      " Show the row of control buttons (shuffle, repeat, browse, source)"),
+      el("p", { class: "hint", style: "flex:1 1 100%;margin:0" }, "Off for a video player where shuffle and repeat aren't used. The remote shows shuffle and repeat only if the player has them."));
+  }
   kids.push(row);
   const size = el("div", { class: "row" });
   const wIn = el("input", { type: "number", min: it.type === "webview" ? "3" : "1", max: String(pg.grid.w), value: it.size.w, "aria-label": "Width" });
@@ -3564,11 +3574,14 @@ function renderHome() {
       el("button", { type: "button", class: !r.bg ? "on" : "", title: "No background", style: "background:#0b0b0d;color:#9ca3af;font-size:11px", on: { click: () => { r.bg = null; renderHome(); } } }, "none"),
       ...BGS.map((b) => el("button", { type: "button", class: r.bg === b.id ? "on" : "", title: b.name, "aria-label": b.name, style: `background-image:${b.css};background-size:cover;background-position:center`, on: { click: () => { r.bg = b.id; renderHome(); } } })),
       el("label", { class: "btn small", style: "align-self:center" }, "From this computer…", el("input", { type: "file", accept: "image/png,image/jpeg", class: "hidden", on: { change: (e) => { const f = e.target.files[0]; if (!f) return; const b = { id: "local:" + f.name, name: f.name, css: `url(${URL.createObjectURL(f)})`, file: f, local: true }; BGS.push(b); r.bg = b.id; renderHome(); } } })));
-    return el("div", { class: "room", style: css ? `background-image:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.55)),${css};background-size:cover;background-position:center` : "" },
+    // firmware 2.15: how dark the picture is drawn behind the group's name (0–80 %, the remote's default 70 %)
+    const dim = r.dim ?? 70, dimRow = r.bg && CAN_215() ? el("label", { class: "hint", style: "display:flex;align-items:center;gap:8px;padding:0 8px" }, "Darken",
+      el("input", { type: "range", min: "0", max: "80", step: "5", value: String(dim), "aria-label": `Darken the background of ${r.name}`, on: { input: (e) => { r.dim = Number(e.target.value); e.target.nextSibling.textContent = r.dim + " %"; e.target.closest(".room").style.backgroundImage = `linear-gradient(rgba(0,0,0,${r.dim / 100}),rgba(0,0,0,${r.dim / 100})),${css}`; renderHomeSave(); } } }), el("span", {}, dim + " %")) : "";
+    return el("div", { class: "room", style: css ? `background-image:linear-gradient(rgba(0,0,0,${(CAN_215() ? dim : 45) / 100}),rgba(0,0,0,${(CAN_215() ? dim : 45) / 100})),${css};background-size:cover;background-position:center` : "" },
       el("h3", {}, el("input", { type: "text", value: r.name, maxlength: "40", "aria-label": "Group name", on: { input: (e) => { r.name = e.target.value; renderHomeSave(); } } }),
         el("button", { class: "btn small", type: "button", title: "Background picture", on: { click: () => { bgOpen = bgOpen === r.id ? null : r.id; renderHome(); } } }, "Background"),
         el("button", { class: "btn small danger", type: "button", disabled: S.home.length < 2, on: { click: () => { S.home.splice(ri, 1); renderHome(); } } }, "Delete")),
-      pick, tiles);
+      pick, dimRow, tiles);
   }));
   const HOME_TYPES = ["media_player", "light", "switch", "cover", "climate", "sensor", "remote", "button", "select", "macro"];
   const srcs = [...S.activities.map((a) => ({ kind: "activity", ref: a.id })), ...DEVICES.filter((d) => HOME_TYPES.includes(d.type)).map((d) => ({ kind: "device", ref: d.id })),
@@ -3618,8 +3631,9 @@ $("#hsave").addEventListener("click", async () => {
       const items = r.tiles.map((t) => (t.kind === "group" ? { group_id: t.ref } : { entity_id: t.ref }));
       const old = saved.find((x) => x.id === r.id);
       try {
-        if (!old) { const p = await api("POST", `/profiles/${enc(PROFILE)}/pages`, { name: r.name || "Group", items, ...(r.bg ? { image: r.bg } : {}) }); if (p?.page_id) r.id = p.page_id; }
-        else if (JSON.stringify(old) !== JSON.stringify(r)) await api("PATCH", `/profiles/${enc(PROFILE)}/pages/${enc(r.id)}`, { name: r.name || "Group", items, image: r.bg || "" });
+        const dimOut = CAN_215() && r.bg && r.dim !== undefined ? { image_dim: r.dim } : {}; // (older firmware: never sent)
+        if (!old) { const p = await api("POST", `/profiles/${enc(PROFILE)}/pages`, { name: r.name || "Group", items, ...(r.bg ? { image: r.bg } : {}), ...dimOut }); if (p?.page_id) r.id = p.page_id; }
+        else if (JSON.stringify(old) !== JSON.stringify(r)) await api("PATCH", `/profiles/${enc(PROFILE)}/pages/${enc(r.id)}`, { name: r.name || "Group", items, image: r.bg || "", ...dimOut });
       } catch (e) { fails.push(`${r.name}: ${e.message}`); }
     }
     for (const old of saved) if (!S.home.some((r) => r.id === old.id)) try { await api("DELETE", `/profiles/${enc(PROFILE)}/pages/${enc(old.id)}`); } catch (e) { fails.push(`${old.name}: ${e.message}`); }

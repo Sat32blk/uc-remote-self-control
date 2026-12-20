@@ -69,5 +69,28 @@ w.pages[0].items = Array.from({ length: 23 }, (_, i) => ({ type: "text", text: "
 await open();
 await pg.dragAndDrop(".pal:has-text('Colour wheel')", "#grid .cell[data-k='3,5']");
 const dm = await pg.textContent("#dropmsg"); ok(!(await pg.$("#grid .item.color_wheel")) && /2 × 2|overlaps/.test(dm), "no 2 × 2 free: the wheel isn't dropped, and it says why: " + dm);
+// media widget: hide the row of control buttons (2.15)
+w.pages[0].items = [{ type: "media_player", location: { x: 0, y: 0 }, size: { width: 4, height: 3 }, media_player_id: MOCK.TV }];
+await open();
+await pg.click("#grid .item.media");
+ok(await pg.isChecked("input[aria-label='Show the control buttons']") && await pg.$("#grid .item.media .mctl"), "media widget: the control row is shown by default");
+await pg.uncheck("input[aria-label='Show the control buttons']");
+ok(!(await pg.$("#grid .item.media .mctl")), "unticked: the preview hides the row");
+await save();
+ok(w.pages[0].items[0].media_player?.show_controls === false, "saved: media_player.show_controls false: " + JSON.stringify(w.pages[0].items[0]));
+// home group background darkening (2.15)
+MOCK.S.resources.BackgroundImage = { ...(MOCK.S.resources.BackgroundImage || {}), "hdr.jpg": 30000 };
+MOCK.S.homePages[0].image = "custom:hdr.jpg";
+await open(); await pg.click("#mode-home");
+const rng = "input[aria-label='Darken the background of Living room']";
+await pg.waitForSelector(rng);
+ok(await pg.$eval(rng, (x) => x.value) === "70", "home group: Darken starts at the remote's 70 %");
+await pg.$eval(rng, (x) => { x.value = "30"; x.dispatchEvent(new Event("input", { bubbles: true })); });
+await pg.click("#hsave");
+await pg.waitForFunction(() => /Saved|No changes/.test(document.querySelector("#hstatus")?.textContent || ""), null, { timeout: 10000 }).catch(() => {});
+ok(MOCK.S.homePages[0].image_dim === 30 && MOCK.S.homePages[0].image === "custom:hdr.jpg", "saved: image_dim 30: " + JSON.stringify(MOCK.S.homePages[0]));
+// on 2.14 neither is offered or sent
+MOCK.S.os = "2.14.0"; await open(); await pg.click("#mode-home");
+ok(!(await pg.$(rng)), "2.14: no Darken for home groups");
 ok(!errs.length, "no page errors " + errs.join("; "));
 await b.close(); process.exit(fails ? 1 : 0);
