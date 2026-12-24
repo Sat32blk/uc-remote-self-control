@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import { start, activities, groups, commands } from "./mock-core.js";
+import { start, activities, groups, commands, reads } from "./mock-core.js";
 import { freeSpot, isReturnItem } from "../src/bin/returnbtn.js";
 
 const CORE_PORT = 18082;
@@ -176,6 +176,9 @@ ok(activities[TV_ACT].pages[0].items.find(isReturnItem)?.command?.entity_id === 
   h = await http("GET", "/api/return");
   ok(h.status === 200 && h.data.cfg.hosts.join() === TV_ACT && h.data.activities.length === 2 && h.data.current, "builder: reads the ↩ settings, activities and current activity");
   ok(h.data.coreEvents?.state === "connected" && h.data.deviceReads && typeof h.data.deviceReads.memory === "number", "the remote's live events are connected and device reads are counted");
+  // battery: with the events connected the activity list isn't read every tick (UC_SELF_RETURN_POLL_MS = 250 here)
+  const before = reads.activityLists; await sleep(2000);
+  ok(reads.activityLists - before <= 1, `events connected: the activity list was read ${reads.activityLists - before} time(s) in 2 s, not every 250 ms`);
   ok(h.data.activities.some((a) => a.name === h.data.current) && !/^uc\./.test(h.data.current) && (!h.data.previous || !/^uc\./.test(h.data.previous)), `builder: now / previous shown by name (${h.data.current} / ${h.data.previous})`);
   h = await http("POST", "/api/return", { hosts: [TV_ACT], screen: "none", button: "NONE" });
   ok(h.status === 422 && /on-screen button, a physical button/.test(h.data.errors[0]), "builder: nothing to show is refused");

@@ -75,6 +75,7 @@ function entityList() {
   for (const [k, n] of Object.entries(selfEntities)) list.push({ entity_id: "self_control.main." + k, entity_type: k.startsWith("smart_last") ? "sensor" : k.startsWith("smart_") ? "button" : "switch", integration_id: "self_control.main", name: { en: n }, attributes: { state: "ON" } });
   return list;
 }
+export const reads = { activityLists: 0 }; // GET /api/activities?page=1 calls (one per full read of the list)
 export const options = { marantzBootMs: 300, events: true }; // how long the receiver takes to report ON
 
 function deviceCommand(id, cmd, params = {}) {
@@ -226,6 +227,7 @@ export function start(port) {
       if (am && req.method === "GET") {
         const q = new URLSearchParams(am[1] || "");
         const limit = Number(q.get("limit") || 10), page = Number(q.get("page") || 1);
+        if (page === 1) reads.activityLists++;
         const list = Object.entries(activities).map(([id, a]) => ({ entity_id: id, entity_type: "activity", name: a.name, attributes: { state: a.state || "OFF" }, options: a.editable === false ? { editable: false } : {} }));
         return send(200, list.slice((page - 1) * limit, page * limit));
       }
@@ -349,6 +351,19 @@ export function start(port) {
   });
   let last = JSON.stringify(devices);
   const seen = Object.fromEntries(Object.keys(devices).map((id) => [id, JSON.stringify(devices[id])]));
+  // activities turning on / off are reported too (entity_type "activity"), like a real remote
+  const actSeen = Object.fromEntries(Object.entries(activities).map(([id, a]) => [id, a.state || "OFF"]));
+  const actTick = setInterval(() => {
+    for (const [id, a] of Object.entries(activities)) {
+      const st = a.state || "OFF";
+      if (actSeen[id] === st) continue;
+      actSeen[id] = st;
+      const msg = JSON.stringify({ kind: "event", msg: "entity_change", cat: "ENTITY", msg_data: { entity_id: id, entity_type: "activity", new_state: { attributes: { state: st } } } });
+      for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+    }
+  }, 25);
+  actTick.unref();
+  srv.on("close", () => clearInterval(actTick));
   const tick = setInterval(() => {
     const now = JSON.stringify(devices);
     if (now === last) return;

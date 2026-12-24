@@ -210,6 +210,11 @@ export class ReturnTracker {
    * "Turn off when leaving": a host marked `close` that is still on after another activity started gets a
    * plain activity.off. Meant for single-device control pages, whose on/off sequences don't matter.
    */
+  /** An activity turned off (from the remote's events): kept so the next poll / closeLeft see it right without reading the list. */
+  stopped(id) {
+    if (this.states && id) this.states[id] = "OFF";
+  }
+
   async closeLeft(core, left, now) {
     if (!this.cfg.hosts.includes(left) || !this.optsFor(left).close) return;
     // the original or one of its launcher copies, whichever is running

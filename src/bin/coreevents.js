@@ -11,8 +11,8 @@ import { wroteActivity } from "./core.js";
 const MAX = 40;
 
 export class CoreEvents {
-  constructor({ address, apiKey, onActivity = () => {}, onActivityOff = () => {}, onEntity = () => {}, onChange = () => {}, onOpen = () => {}, log = () => {}, warn = () => {} }) {
-    Object.assign(this, { address, apiKey, onActivity, onActivityOff, onEntity, onChange, onOpen, log, warn });
+  constructor({ address, apiKey, onActivity = () => {}, onActivityOff = () => {}, onOwnActivity = () => {}, onEntity = () => {}, onChange = () => {}, onOpen = () => {}, log = () => {}, warn = () => {} }) {
+    Object.assign(this, { address, apiKey, onActivity, onActivityOff, onOwnActivity, onEntity, onChange, onOpen, log, warn });
     this.events = [];
     this.ws = null;
     this.state = "off";
@@ -84,6 +84,10 @@ export class CoreEvents {
     const ours = d.entity_id && wroteActivity(d.entity_id);
     if (m.msg === "entity_change" && d.entity_type === "activity" && d.entity_id && !ours && String(state || "").toUpperCase() === "ON") {
       try { this.onActivity(d.entity_id); } catch (e) { this.warn("events: " + e.message); }
+    }
+    // skipped as our own change: it may also have been opened in the same moment, so the caller checks the list
+    if (m.msg === "entity_change" && d.entity_type === "activity" && d.entity_id && ours && String(state || "").toUpperCase() === "ON") {
+      try { this.onOwnActivity(d.entity_id); } catch (e) { this.warn("events: " + e.message); }
     }
     if (m.msg === "entity_change" && d.entity_type === "activity" && d.entity_id && String(state || "").toUpperCase() === "OFF") {
       try { this.onActivityOff(d.entity_id); } catch (e) { this.warn("events: " + e.message); }

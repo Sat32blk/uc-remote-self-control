@@ -40,6 +40,9 @@ const BUILDER_PORT = Number(process.env.UC_SELF_BUILDER_PORT || 10123);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const POLL_MS = 20000;
 const RETURN_POLL_MS = Number(process.env.UC_SELF_RETURN_POLL_MS || 2000);
+// While the remote's events are connected they report every activity turning on / off, so the whole
+// /activities list (several KB) is read only this often, as a safety net; every RETURN_POLL_MS while they're down.
+const RETURN_SAFETY_MS = Number(process.env.UC_SELF_RETURN_SAFETY_MS || 60000);
 
 const log = (...a) => console.log("[self-control]", ...a);
 const warn = (...a) => console.warn("[self-control]", ...a);
@@ -1330,16 +1333,21 @@ function remoteState() {
   return { attributes, labels };
 }
 let statesPolledAt = 0;
+let activitiesPolledAt = 0; // last full read of /activities by the ↩ tracker (0 = read on the next tick)
 let pagesCheckedAt = 0;
 let launchersCheckedAt = 0;
 function startPolling() {
   stopPolling();
   if (!core || !connected || standby) return;
+  activitiesPolledAt = 0; // read the activities once after waking up
   refresh();
   syncCoreEvents();
   pollTimer = setInterval(refresh, POLL_MS);
   returnTimer = setInterval(() => {
-    if (returnTracker?.enabled) returnTracker.poll().then(updatePreviousSensor).catch((e) => warn("return: reading activities failed:", e.message));
+    if (returnTracker?.enabled && (!eventsLive() || Date.now() - activitiesPolledAt >= RETURN_SAFETY_MS)) {
+      activitiesPolledAt = Date.now();
+      returnTracker.poll().then(updatePreviousSensor).catch((e) => { activitiesPolledAt = 0; warn("return: reading activities failed:", e.message); });
+    }
     if (stateIcons?.enabled) stateIcons.refresh(false);
     if (extras?.enabled) extras.refresh();
     if (deviceStates?.watched.length && Date.now() - statesPolledAt > 5000) { statesPolledAt = Date.now(); deviceStates.poll().catch(() => {}); }
@@ -1432,7 +1440,7 @@ function syncCoreEvents() {
   if (want) {
     if (!coreEvents) coreEvents = new CoreEvents({ address: config.address, apiKey: config.apiKey, log, warn,
       onChange: (id, attrs) => { core?.entityEvent(id, attrs); triggers?.event(id, attrs); },
-      onOpen: () => { core?.clearEntities(); triggers?.reconnected().catch((e) => warn("triggers:", e.message)); },
+      onOpen: () => { activitiesPolledAt = 0; core?.clearEntities(); triggers?.reconnected().catch((e) => warn("triggers:", e.message)); },
       onEntity: (id, attrs) => { displayEntityEvent(id, attrs); autoWidgets?.event(id, attrs); smartLayouts?.event(id); },
       onActivity: (id) => {
         screenActivity = id;
@@ -1442,8 +1450,10 @@ function syncCoreEvents() {
         pageJumper?.opened(id).catch((e) => warn("pages:", e.message));
         launchers?.opened().catch((e) => warn("launcher:", e.message));
       },
+      onOwnActivity: () => { activitiesPolledAt = 0; }, // read the list on the next tick: was it opened too?
       onActivityOff: (id) => {
         if (onScreen() === id) screenActivity = null;
+        returnTracker?.stopped(id);
         smartLayouts?.activityOff(id);
         pageJumper?.settle(id).catch((e) => warn("pages:", e.message));
       } });
