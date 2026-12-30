@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import { wroteActivity } from "./core.js";
 
 const MAX = 40;
+const HEARTBEAT_MS = Number(process.env.UC_SELF_EVENTS_HEARTBEAT_MS || 20000);
 
 export class CoreEvents {
   constructor({ address, apiKey, onActivity = () => {}, onActivityOff = () => {}, onOwnActivity = () => {}, onEntity = () => {}, onChange = () => {}, onOpen = () => {}, log = () => {}, warn = () => {} }) {
@@ -35,27 +36,59 @@ export class CoreEvents {
     }
     this.ws = ws;
     this.state = "connecting";
+    // every handler checks it's still the current socket: an old one closing late (e.g. after the remote slept)
+    // must not mark the new connection as closed
     ws.on("open", () => {
+      if (this.ws !== ws) return;
       this.state = "connected";
       this.error = null;
+      this.heard = Date.now();
+      this.pongs = false;
       ws.send(JSON.stringify({ kind: "req", id: 1, msg: "subscribe_events", msg_data: { channels: ["all"] } }));
+      // heartbeat: a connection the remote dropped without closing (Wi-Fi off while it slept) otherwise looks
+      // connected forever and no events arrive. Once the remote has answered a ping, silence means it's gone.
+      clearInterval(this.beat);
+      this.beat = setInterval(() => {
+        if (this.ws !== ws) return clearInterval(this.beat);
+        if (this.pongs && Date.now() - this.heard > HEARTBEAT_MS * 2.5) {
+          this.warn("events: the remote stopped answering; reconnecting");
+          try { ws.terminate(); } catch {}
+          return;
+        }
+        try { ws.ping(); } catch {}
+      }, HEARTBEAT_MS);
+      this.beat.unref?.();
       try { this.onOpen(); } catch (e) { this.warn("events: " + e.message); }
     });
-    ws.on("message", (raw) => this.onMessage(raw));
-    ws.on("error", (e) => { this.error = e.message; });
+    ws.on("pong", () => { if (this.ws === ws) { this.heard = Date.now(); this.pongs = true; } });
+    ws.on("message", (raw) => { if (this.ws !== ws) return; this.heard = Date.now(); this.onMessage(raw); });
+    ws.on("error", (e) => { if (this.ws === ws) this.error = e.message; });
     ws.on("close", () => {
+      if (this.ws !== ws) return;
+      const wasUp = this.state === "connected";
+      clearInterval(this.beat);
       this.ws = null;
       this.state = "off";
-      if (this.wanted) this.retry = setTimeout(() => this.start(), 30000);
+      // a working connection that dropped is tried again soon; a failing one every 30 s
+      if (this.wanted) this.retry = setTimeout(() => this.start(), wasUp ? 2000 : 30000);
     });
+  }
+
+  /** Connects again from scratch: after the remote wakes up the old connection may be dead without knowing it. */
+  restart() {
+    const want = this.wanted;
+    this.stop();
+    if (want) this.start();
   }
 
   stop() {
     this.wanted = false;
     clearTimeout(this.retry);
-    try { this.ws?.close(); } catch {}
+    clearInterval(this.beat);
+    const old = this.ws;
     this.ws = null;
     this.state = "off";
+    try { old?.terminate(); } catch {}
   }
 
   fail(msg) {

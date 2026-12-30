@@ -1824,6 +1824,9 @@ api.on(uc.Events.EnterStandby, async () => {
 
 api.on(uc.Events.ExitStandby, async () => {
   standby = false;
+  // kept on while the remote slept (a trigger is on)? Its connection may have died with the remote's Wi-Fi
+  // without either side noticing: connect again, and read the activities every 2 s until the events are back.
+  if (coreEvents?.state === "connected") coreEvents.restart();
   startPolling();
 });
 

@@ -75,8 +75,15 @@ function entityList() {
   for (const [k, n] of Object.entries(selfEntities)) list.push({ entity_id: "self_control.main." + k, entity_type: k.startsWith("smart_last") ? "sensor" : k.startsWith("smart_") ? "button" : "switch", integration_id: "self_control.main", name: { en: n }, attributes: { state: "ON" } });
   return list;
 }
-export const reads = { activityLists: 0 }; // GET /api/activities?page=1 calls (one per full read of the list)
-export const options = { marantzBootMs: 300, events: true }; // how long the receiver takes to report ON
+export const reads = { activityLists: 0, eventConnections: 0 };
+/** The remote goes quiet without closing its event connections (like its Wi-Fi dropping while it sleeps). */
+export function silenceEvents() { silence(); }
+let silence = () => {}; // GET /api/activities?page=1 calls (one per full read of the list)
+export const options = { marantzBootMs: 300, events: true, echoWrites: false };
+// the remote's event socket (set by start): activity events are sent through it
+let actEvent = () => {};
+/** The user opens an activity on the remote (also one that is already on): it's ON and the remote reports it, like a real remote. */
+export function openActivity(id) { activities[id].state = "ON"; actEvent(id, "ON"); }
 
 function deviceCommand(id, cmd, params = {}) {
   const d = devices[id];
@@ -133,6 +140,9 @@ export function start(port) {
       };
       const auth = req.headers.authorization || "";
       const url = req.url;
+      // a real remote reports a change to an activity's pages / buttons / devices as that activity being ON again
+      const wm = options.echoWrites && req.method === "PATCH" && /^\/api\/activities\/([^/?]+)/.exec(url);
+      if (wm && activities[decodeURIComponent(wm[1])]?.state === "ON") setTimeout(() => actEvent(decodeURIComponent(wm[1]), "ON"), 20);
       if (url === "/api/pub/version") return send(200, { api: "0.19.0", core: "0.81.2" });
       if (url === "/api/auth/api_keys" && req.method === "POST") {
         if (auth !== "Basic " + Buffer.from("web-configurator:" + PIN).toString("base64")) return send(401, { code: "UNAUTHORIZED" });
@@ -346,12 +356,19 @@ export function start(port) {
   srv.on("upgrade", (req, sock, head) => {
     if (!options.events || req.url !== "/ws" || req.headers["api-key"] !== KEY) return sock.destroy();
     wss.handleUpgrade(req, sock, head, (ws) => {
+      reads.eventConnections++;
       ws.on("message", (raw) => { try { const m = JSON.parse(String(raw)); if (m.kind === "req") ws.send(JSON.stringify({ kind: "resp", id: m.id, code: 200, msg: "result" })); } catch {} });
     });
   });
   let last = JSON.stringify(devices);
   const seen = Object.fromEntries(Object.keys(devices).map((id) => [id, JSON.stringify(devices[id])]));
   // activities turning on / off are reported too (entity_type "activity"), like a real remote
+  silence = () => { for (const c of wss.clients) { c._socket.pause(); c.removeAllListeners("ping"); c.send = () => {}; } };
+  actEvent = (id, st) => {
+    actSeen[id] = st;
+    const msg = JSON.stringify({ kind: "event", msg: "entity_change", cat: "ENTITY", msg_data: { entity_id: id, entity_type: "activity", new_state: { attributes: { state: st } } } });
+    for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+  };
   const actSeen = Object.fromEntries(Object.entries(activities).map(([id, a]) => [id, a.state || "OFF"]));
   const actTick = setInterval(() => {
     for (const [id, a] of Object.entries(activities)) {

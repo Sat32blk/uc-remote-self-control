@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import { start, activities, groups, commands, reads } from "./mock-core.js";
+import { start, activities, groups, commands, reads, options, openActivity, silenceEvents } from "./mock-core.js";
 import { freeSpot, isReturnItem } from "../src/bin/returnbtn.js";
 
 const CORE_PORT = 18082;
@@ -30,7 +30,7 @@ const srv = await start(CORE_PORT);
 const binDir = path.resolve("src/bin");
 const ownDriverJson = !fs.existsSync(path.join(binDir, "driver.json")); // run-all.js puts one there for all tests running at once
 if (ownDriverJson) fs.copyFileSync("src/driver.json", path.join(binDir, "driver.json"));
-const env = { ...process.env, UC_CONFIG_HOME: cfgDir, UC_INTEGRATION_HTTP_PORT: String(WS_PORT), UC_DISABLE_MDNS_PUBLISH: "true", UC_SELF_BUILDER_PORT: "10933", UC_SELF_RETURN_POLL_MS: "250" };
+const env = { ...process.env, UC_CONFIG_HOME: cfgDir, UC_INTEGRATION_HTTP_PORT: String(WS_PORT), UC_DISABLE_MDNS_PUBLISH: "true", UC_SELF_BUILDER_PORT: "10933", UC_SELF_RETURN_POLL_MS: "250", UC_SELF_EVENTS_HEARTBEAT_MS: "300" };
 let drv = spawn(process.execPath, ["driver.js"], { cwd: binDir, env, stdio: ["ignore", "pipe", "pipe"] });
 let drvLog = "";
 drv.stdout.on("data", (d) => (drvLog += d));
@@ -179,6 +179,11 @@ ok(activities[TV_ACT].pages[0].items.find(isReturnItem)?.command?.entity_id === 
   // battery: with the events connected the activity list isn't read every tick (UC_SELF_RETURN_POLL_MS = 250 here)
   const before = reads.activityLists; await sleep(2000);
   ok(reads.activityLists - before <= 1, `events connected: the activity list was read ${reads.activityLists - before} time(s) in 2 s, not every 250 ms`);
+  // the remote goes quiet without closing the connection: the heartbeat notices and connects again
+  const conns = reads.eventConnections;
+  silenceEvents();
+  await sleep(3500);
+  ok(reads.eventConnections > conns, `a silent event connection is dropped and made again (${reads.eventConnections - conns} new)`);
   ok(h.data.activities.some((a) => a.name === h.data.current) && !/^uc\./.test(h.data.current) && (!h.data.previous || !/^uc\./.test(h.data.previous)), `builder: now / previous shown by name (${h.data.current} / ${h.data.previous})`);
   h = await http("POST", "/api/return", { hosts: [TV_ACT], screen: "none", button: "NONE" });
   ok(h.status === 422 && /on-screen button, a physical button/.test(h.data.errors[0]), "builder: nothing to show is refused");
@@ -225,6 +230,25 @@ ok(activities[TV_ACT].pages[0].items.find(isReturnItem)?.command?.entity_id === 
   await sleep(600);
   ok(!commands.some((c) => c.cmd_id === "activity.off"), "not marked: Watch TV stays on when left");
   ok(activities[TV_ACT].pages[0].items.find(isReturnItem)?.type === "text", "Watch TV: back to a text ↩ button");
+  // ---- a device page opened from an activity, then ↩ (the remote reports our own page changes as "ON") ----
+  // Watch TV (stays on) opens Play Music (turn off when leaving); its ↩ reopens Watch TV, which is already on.
+  for (const [gap, label] of [[1500, "after a moment"], [200, "right away"]]) {
+    options.echoWrites = true;
+    activities[MUSIC].state = "OFF"; activities[TV_ACT].state = "OFF";
+    await sleep(600);
+    activities[TV_ACT].state = "ON";
+    await sleep(1500);
+    openActivity(MUSIC);
+    await sleep(gap);
+    commands.length = 0;
+    openActivity(TV_ACT); // ↩ on Play Music's page
+    await sleep(2500);
+    ok(commands.some((c) => c.entity === MUSIC && c.cmd_id === "activity.off") && activities[MUSIC].state === "OFF", `↩ ${label}: back in Watch TV, Play Music turned off (` + JSON.stringify(commands) + ")");
+    ok(activities[MUSIC].buttons.STOP?.short_press?.entity_id === TV_ACT, `↩ ${label}: Play Music's ↩ still points at Watch TV`);
+    options.echoWrites = false;
+  }
+  openActivity(MUSIC); // Play Music on screen again, as the start-page checks below expect
+  await sleep(1000);
   // ---- page jumps (Return & Pages tab) -----------------------------------------------------
   {
     activities[TV_ACT].pages.push({ page_id: "p_apps", name: "Apps", grid: { width: 4, height: 6 }, items: [] }, { page_id: "p_rec", name: "Recordings", grid: { width: 4, height: 6 }, items: [] });
